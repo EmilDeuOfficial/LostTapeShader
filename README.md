@@ -27,8 +27,11 @@ It is built on the classic fixed-function pipeline (GLSL 120) rather than a heav
 | | |
 |---|---|
 | ![Screenshot 1](img/2026-08-07_17.11.36.jpg) | ![Screenshot 2](img/2026-08-07_17.13.15.jpg) |
+| Screenshot 1 - Preset: Dead Channel | Screenshot 2 - Preset: Backrooms (Found Footage) |
 | ![Screenshot 3](img/2026-08-07_17.13.56.jpg) | ![Screenshot 4](img/2026-08-07_17.14.42.jpg) |
-| ![Raytraced shadows](img/raytraced_shadows.jpg) | |
+| Screenshot 3 - Preset: Lost Tape (Default) | Screenshot 4 - Preset: Verity |
+| ![Screenshot 5](img/raytraced_shadows.jpg) | |
+| Screenshot 5 - Raytraced Shadows | |
 
 ## Requirements
 
