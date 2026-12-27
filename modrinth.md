@@ -1,11 +1,11 @@
 <!-- MODRINTH SUMMARY (paste into Project Settings → Summary, max 256 chars) -->
-<!-- Analog-horror shader for Iris and Oculus: dense breathing fog, real shadows, god rays, PSX vertex wobble, VHS grain and 13 presets, from subtle dread to full found footage. Runs on weak GPUs. -->
+<!-- Analog-horror shader for Iris and Oculus: raytraced colored shadows (Iris), breathing fog, god rays, PSX wobble, VHS grain and 13 presets, from subtle dread to full found footage. Needs OpenGL 4.3. -->
 
 ## Lost Tape Shader
 
 An analog-horror shaderpack for Iris and Oculus. Dense breathing fog swallows the horizon, real shadow-mapped shadows crawl across the terrain, and volumetric light shafts cut through the haze, all wrapped in VHS grain, dithering and PSX-era vertex wobble.
 
-It is built on the classic fixed-function pipeline (GLSL 120) rather than a heavy PBR setup, so it runs fast even on weak GPUs while still hitting that Somber-style found-footage look.
+Version 1.6 adds raytraced block light with real shadows. It needs a GPU with OpenGL 4.3 (so it does not run on macOS) and clearly more power than earlier versions. Turn off `Colored Light with Shadows` to save performance, or stay on version 1.5 for weak GPUs.
 
 <p align="center">
   <a href="https://ko-fi.com/emildeu"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=6" alt="Support me on Ko-fi" height="60"></a>
@@ -56,11 +56,12 @@ It is built on the classic fixed-function pipeline (GLSL 120) rather than a heav
 
 ### Settings
 
-All options are adjustable in game under Shader Pack Settings, grouped into five screens. English and German localization are included.
+All options are adjustable in game under Shader Pack Settings, grouped into six screens. English and German localization are included.
 
 | Screen | Options |
 |---|---|
-| Atmosphere & Fog | Fog density, fog start distance, sky fog, breathing fog, darkness, night brightness (moonlight), torch brightness, sky gloom, sun/moon toggles and brightness |
+| Ray Tracing & Reflections | Colored light with shadows on/off, block light strength, shadow softness, light color intensity, reflections on/off and strength |
+| Atmosphere & Fog | Fog density, fog start distance, sky fog, breathing fog, darkness, night brightness (moonlight), torch brightness, sky gloom, sun/moon toggles, size and brightness, dark room strength, water opacity |
 | Shadows & Light Shafts | Shadows on/off, strength, softness, anti-flicker bias, resolution, distance, sun path tilt, light shafts, shaft strength, shadow streak contrast, quality, contact shadows (SSAO) and strength |
 | Retro / PSX | Vertex snap, snap resolution, snap on mobs, pixelation, pixel size, dithering, color depth |
 | Color Grade | Saturation, tint color (sepia, sickly green, cold blue), tint strength, contrast, faded blacks |
@@ -73,14 +74,14 @@ All options are adjustable in game under Shader Pack Settings, grouped into five
 | Minecraft | 1.16.5 to 26.x |
 | Shader loader | [Iris](https://modrinth.com/mod/iris) (Fabric/Quilt/NeoForge) or [Oculus](https://modrinth.com/mod/oculus) (Forge) |
 | OptiFine | Not required, untested |
-| GPU | Anything with OpenGL 2.1+, no PBR and no heavy passes |
+| GPU | OpenGL 4.3 or newer, no macOS. Dedicated GPU recommended, tested on an RTX 3060 |
 
 To install, drop `Lost_Tape_v#.#.zip` into `.minecraft/shaderpacks/` and select it under Options, Video Settings, Shader Packs.
 
 ### How it works
 
-Lost Tape uses the classic OptiFine-format pipeline (GLSL 120) that Iris and Oculus fully support. The gbuffers programs apply lightmap shaping, a gamma darkness curve with a separately sampled block-light exemption, plus optional PSX vertex snapping in clip space.
+Lost Tape uses the OptiFine shader format that Iris and Oculus support. The gbuffers programs apply lightmap shaping, a gamma darkness curve with a separately sampled block-light exemption, plus optional PSX vertex snapping in clip space. The shadow and deferred passes use GLSL 430.
 
-A single `deferred` pass does most of the work on the opaque scene, before any translucents are drawn. It reconstructs view positions from the depth buffer, derives screen-space normals via `dFdx` and `dFdy` for acne-free slope-scaled shadow biasing, samples a distortion-warped shadow map, ray-marches that shadow map for volumetric light with Bayer-ordered dithering, applies SSAO and blends the breathing fog. Translucents (water, glass, the portal, particles) then blend over the already-fogged scene and fog themselves at their own distance, exactly like vanilla — so fog behind glass always matches the fog beside it.
+With Iris, the shadow pass also writes every block into a voxel map with its shape, and compute passes collect the light sources around the player. The `deferred` pass shades the opaque scene: sun shadows from a distortion-warped shadow map, SSAO, raytraced block light and the breathing fog. Two further passes smooth the traced light and add reflections. Water and glass then blend over the fogged scene and fog themselves at their own distance, so fog behind glass matches the fog beside it. The light-shaft glow follows in `composite`.
 
 The `final` pass handles the analog grade: black lift, contrast, desaturation, tint, ordered-dither color quantization, grain, scanlines, flicker, vignette and chromatic aberration. The Nether and End are detected at runtime from the fog color and get their own fog density and base brightness.
