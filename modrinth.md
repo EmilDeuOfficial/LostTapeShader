@@ -29,12 +29,9 @@ Version 1.6 adds raytraced block light with real shadows. It needs a GPU with Op
 
 | | |
 |---|---|
-| ![Screenshot 1](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/2026-08-07_17.11.36.jpg) | ![Screenshot 2](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/2026-08-07_17.13.15.jpg) |
-| Screenshot 1 - Preset: Dead Channel | Screenshot 2 - Preset: Backrooms (Found Footage) |
-| ![Screenshot 3](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/2026-08-07_17.13.56.jpg) | ![Screenshot 4](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/2026-08-07_17.14.42.jpg) |
-| Screenshot 3 - Preset: Lost Tape (Default) | Screenshot 4 - Preset: Verity |
-| ![Screenshot 5](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/raytraced_shadows.jpg) | |
-| Screenshot 5 - Raytraced Shadows | |
+| ![Screenshot 1](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/Screenshot_1_Preset_Dead_Channel.jpg) | ![Screenshot 2](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/Screenshot_2_Preset_Backrooms_Found_Footage.jpg) |
+| ![Screenshot 3](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/Screenshot_3_Preset_Lost_Tape_Default.jpg) | ![Screenshot 4](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/Screenshot_4_Preset_Verity.jpg) |
+| ![Screenshot 5](https://raw.githubusercontent.com/EmilDeuOfficial/LostTapeShader/main/img/Screenshot_5_Raytraced_Shadows.jpg) | |
 
 ### Presets
 
