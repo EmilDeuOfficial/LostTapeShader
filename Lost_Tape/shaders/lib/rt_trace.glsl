@@ -1,0 +1,190 @@
+// LOST TAPE - Raytracing: von jeder Flaeche Strahlen zu den Lichtquellen
+
+uniform usampler3D voxelSampler;
+uniform usampler3D shapeSampler;
+uniform usampler3D lampSampler;
+
+#define RT_LIGHTS_TRACED 6
+
+// trifft der Strahl die Form eines Blocks? DDA durch seine 8x8x8 Teilwuerfel
+// zwischen den Strahl-Parametern t0 (Eintritt) und t1 (Austritt)
+bool rtShape(ivec3 v, uint code, vec3 a, vec3 dir, vec3 inv, float t0, float t1) {
+    // direkt an der eigenen Flaeche zaehlt nichts (sonst beschattet sie sich)
+    t0 = max(t0, 0.15);
+    if (t0 >= t1) return false;
+    vec3 q = (a + dir * t0 - vec3(v)) * 8.0;
+    ivec3 c = clamp(ivec3(floor(q)), ivec3(0), ivec3(7));
+    ivec3 stp = ivec3(sign(dir));
+    vec3 delta = inv / 8.0;
+    vec3 side = t0 + (vec3(stp) * (vec3(c) - q) + vec3(stp) * 0.5 + 0.5) * delta;
+
+    for (int i = 0; i < 24; i++) {
+        // ganze Blockseiten liegen nicht in shapeImg, nur als Bit im Code
+        for (int k = 0; k < 3; k++) {
+            if (c[k] == 0 && (code & faceBit(k, false)) != 0u) return true;
+            if (c[k] == 7 && (code & faceBit(k, true)) != 0u) return true;
+        }
+        ivec3 s = v * 8 + c;
+        uint bits = texelFetch(shapeSampler, ivec3(s.x >> 5, s.y, s.z), 0).r;
+        if ((bits & (1u << (s.x & 31))) != 0u) return true;
+
+        float t;
+        if (side.x < side.y && side.x < side.z) { t = side.x; side.x += delta.x; c.x += stp.x; }
+        else if (side.y < side.z)               { t = side.y; side.y += delta.y; c.y += stp.y; }
+        else                                    { t = side.z; side.z += delta.z; c.z += stp.z; }
+        if (t >= t1 || any(lessThan(c, ivec3(0))) || any(greaterThan(c, ivec3(7)))) break;
+    }
+    return false;
+}
+
+// Durchlass auf dem Weg von a nach b (Voxel-Koordinaten), DDA ueber alle
+// Bloecke dazwischen. 0 = verdeckt, sonst die Farbe durch Buntglas.
+vec3 rtTrace(vec3 a, vec3 b) {
+    vec3 d = b - a;
+    float len = length(d);
+    if (len < 0.001) return vec3(1.0);
+    vec3 dir = d / len;
+
+    ivec3 v = ivec3(floor(a));
+    ivec3 target = ivec3(floor(b));
+    ivec3 stp = ivec3(sign(dir));
+    vec3 inv = 1.0 / max(abs(dir), vec3(1.0e-5));
+    vec3 side = (vec3(stp) * (vec3(v) - a) + vec3(stp) * 0.5 + 0.5) * inv;
+    vec3 tint = vec3(1.0);
+
+    // im Startblock zaehlt nur eine eigene Form (obere auf unterer Treppenstufe)
+    if (all(greaterThanEqual(v, ivec3(0))) && all(lessThan(v, VOXEL_DIM))) {
+        uint first = texelFetch(voxelSampler, v, 0).r;
+        if ((first & VOX_SHAPE) != 0u
+            && rtShape(v, first, a, dir, inv, 0.0, min(min(side.x, min(side.y, side.z)), len)))
+            return vec3(0.0);
+    }
+    for (int i = 0; i < 48; i++) {
+        float t;
+        if (side.x < side.y && side.x < side.z) { t = side.x; side.x += inv.x; v.x += stp.x; }
+        else if (side.y < side.z)               { t = side.y; side.y += inv.y; v.y += stp.y; }
+        else                                    { t = side.z; side.z += inv.z; v.z += stp.z; }
+        if (t >= len || v == target) break;
+        if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, VOXEL_DIM))) break;
+        uint code = texelFetch(voxelSampler, v, 0).r;
+        if ((code & VOX_SHAPE) != 0u) {
+            if (rtShape(v, code, a, dir, inv, t, min(min(side.x, min(side.y, side.z)), len)))
+                return vec3(0.0);
+        } else if ((code & VOX_FULL) != 0u) {
+            return vec3(0.0);
+        }
+        int glass = int((code >> 16) & 31u);
+        if (glass > 0) tint *= glassTint(glass - 1);
+    }
+    return tint;
+}
+
+// weiche Schatten: die Flamme ist eine kleine Scheibe. Jedes Pixel eines
+// 4x4-Feldes (slot 0..15) zielt auf andere Punkte darauf, deferred1 mittelt
+// das Feld - zusammen 16 * RT_SOFT Strahlen ohne Stufen und ohne Rauschen
+#define RT_FLAME_RADIUS 0.24
+
+vec3 rtShadow(vec3 p, vec3 lp, int slot) {
+    vec3 dir = normalize(lp - p);
+    vec3 u = normalize(cross(dir, abs(dir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 w = cross(dir, u);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < RT_SOFT; i++) {
+        int s = slot + 16 * i;
+        float rad = RT_FLAME_RADIUS * sqrt((float(s) + 0.5) / float(16 * RT_SOFT));
+        float ang = float(s) * 2.39996;
+        sum += rtTrace(p, lp + (u * cos(ang) + w * sin(ang)) * rad);
+    }
+    return sum / float(RT_SOFT);
+}
+
+// Ersatzlicht (aus der Lightmap) ausserhalb der Voxel-Karte
+vec3 rtFallback(float blockL) {
+    return vec3(1.00, 0.70, 0.45) * pow(blockL, 2.2) * 1.3;
+}
+
+// p: Flaechenpunkt in Voxel-Koordinaten, n: Normale, r: Spiegelrichtung,
+// blockL: Vanilla-Blocklicht 0..1, spec: Glanzlichter der Lichtquellen
+vec3 rtLighting(vec3 p, vec3 n, vec3 r, float blockL, int slot, out vec3 spec) {
+    spec = vec3(0.0);
+    vec3 dim = vec3(VOXEL_DIM);
+    if (any(lessThan(p, vec3(1.0))) || any(greaterThanEqual(p, dim - 1.0)))
+        return rtFallback(blockL);
+
+    int ci = cellIndex(ivec3(floor(p)) / CELL_SIZE);
+    int count = int(min(cells[ci].count, uint(CELL_CAP)));
+    // keine bekannte Lichtquelle, aber Blocklicht (z. B. aus Mods)
+    if (count == 0) return rtFallback(blockL);
+
+    vec3 bestCol[RT_LIGHTS_TRACED];
+    vec3 bestPos[RT_LIGHTS_TRACED];
+    float bestW[RT_LIGHTS_TRACED];
+    float bestN[RT_LIGHTS_TRACED];
+    for (int k = 0; k < RT_LIGHTS_TRACED; k++) {
+        bestCol[k] = vec3(0.0); bestPos[k] = vec3(0.0); bestW[k] = 0.0; bestN[k] = 0.0;
+    }
+    vec3 bounce = vec3(0.0);
+    vec3 all_ = vec3(0.0);
+
+    // die staerksten Lichter suchen
+    for (int i = 0; i < count; i++) {
+        uint pk = cells[ci].light[i];
+        int type = int(pk >> 24);
+        vec3 lp = vec3(float(pk & 255u), float((pk >> 8) & 255u), float((pk >> 16) & 255u)) + 0.5;
+        if (type == 1 || type == 2 || type == 3 || type == 13) lp.y += 0.15;
+        vec4 info = lightInfo(type);
+        if (type == LAMP_TYPE) {
+            uint lamp = texelFetch(lampSampler, ivec3(floor(lp)), 0).r;
+            info = vec4(float((lamp >> 16) & 255u), float((lamp >> 8) & 255u),
+                        float(lamp & 255u), float(lamp >> 24) * 255.0) / 255.0;
+        }
+        vec3 toL = lp - p;
+        float dist = length(toL);
+        if (dist >= info.a) continue;
+        float fall = 1.0 - dist / info.a;
+        vec3 col = info.rgb * (2.0 * fall * fall);
+        if (clustered(type)) col *= 1.6;
+        float ndl = clamp((dot(n, toL / max(dist, 0.001)) + 0.15) / 1.15, 0.0, 1.0);
+        bounce += col;
+        all_ += col * ndl;
+        float w = dot(col, vec3(0.333)) * ndl;
+        // in die Rangliste einsortieren
+        for (int k = 0; k < RT_LIGHTS_TRACED; k++) {
+            if (w > bestW[k]) {
+                for (int m = RT_LIGHTS_TRACED - 1; m > k; m--) {
+                    bestCol[m] = bestCol[m - 1]; bestPos[m] = bestPos[m - 1];
+                    bestW[m] = bestW[m - 1]; bestN[m] = bestN[m - 1];
+                }
+                bestCol[k] = col; bestPos[k] = lp; bestW[k] = w; bestN[k] = ndl;
+                break;
+            }
+        }
+    }
+
+    // nur fuer diese Strahlen schiessen
+    vec3 diffuse = vec3(0.0);
+    vec3 traced = vec3(0.0);
+    for (int k = 0; k < RT_LIGHTS_TRACED; k++) {
+        if (bestW[k] <= 0.002) break;
+        vec3 vis = rtShadow(p, bestPos[k], slot);
+        diffuse += bestCol[k] * bestN[k] * vis;
+        traced += bestCol[k] * bestN[k];
+        float s = max(dot(r, normalize(bestPos[k] - p)), 0.0);
+        spec += bestCol[k] * vis * pow(s, 120.0);
+    }
+
+    // Lichter ausserhalb der Rangliste: so sichtbar wie die verfolgten
+    float seen = dot(diffuse, vec3(1.0)) / max(dot(traced, vec3(1.0)), 0.001);
+    diffuse += max(all_ - traced, vec3(0.0)) * seen;
+
+    // indirektes Licht: folgt dem Vanilla-Blocklicht, das selbst um Waende
+    // herum abnimmt - Schatten werden dunkel, aber nicht schwarz. Die Farbe
+    // ist die Mischung der Lichter in Reichweite.
+    vec3 hue = bounce / max(max(bounce.r, max(bounce.g, bounce.b)), 0.001);
+    diffuse += hue * (0.60 * pow(blockL, 1.4));
+
+    // zum Rand der Karte hin weich auf das Ersatzlicht ueberblenden
+    vec3 edge = min(p, dim - p);
+    float inside = clamp((min(edge.x, min(edge.y * 2.0, edge.z)) - 4.0) / 12.0, 0.0, 1.0);
+    return mix(rtFallback(blockL), diffuse, inside);
+}

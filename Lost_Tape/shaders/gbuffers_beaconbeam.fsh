@@ -13,6 +13,7 @@ void main() {
     vec4 color = texture2D(texture, texcoord) * glcolor;
     if (color.a < 0.01) discard;
 
-/* DRAWBUFFERS:0 */
+/* DRAWBUFFERS:07 */
     gl_FragData[0] = color;
+    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
 }

@@ -17,9 +17,14 @@
 #define VL_STRENGTH 0.60 // [0.00 0.20 0.40 0.60 0.80 1.00 1.30 1.60]
 #define VL_SAMPLES 16 // [8 12 16 24 32]
 
+#define SUN_MOON_SIZE 0.50 // [0.25 0.35 0.50 0.65 0.80 1.00]
+
+#include "/lib/rt_config.glsl"
+
 const float shadowDistance = 120.0; // [64.0 96.0 120.0 160.0 200.0 256.0]
 
 uniform sampler2D colortex0;
+uniform sampler2D colortex3;
 uniform sampler2D depthtex0;
 uniform sampler2D shadowtex1;
 uniform mat4 gbufferProjectionInverse;
@@ -59,6 +64,7 @@ float sampleShadow(vec3 sclip, vec2 texelOff, float biasMul) {
 
 void main() {
     vec4 color = texture2D(colortex0, texcoord);
+    color.a = texture2D(colortex3, texcoord).a; // Anteil farbigen Lichts
 
 #ifdef LIGHT_SHAFTS
     // Tiefe MIT Transluzenten: die Strahlen laufen bis zur Wasser-/
@@ -109,7 +115,9 @@ void main() {
         // breite Streuphase: Richtung Sonne deutlich staerker
         vec3 viewDir = viewPos / max(dist, 0.001);
         float cosT = clamp(dot(viewDir, normalize(shadowLightPosition)), 0.0, 1.0);
-        float phase = 0.15 + 1.4 * pow(cosT, 20.0);
+        // der helle Kern (Hof um Sonne/Mond) schrumpft mit deren Groesse
+        float phase = 0.15 + 0.25 * pow(cosT, 20.0)
+                    + 1.15 * pow(cosT, 20.0 / (SUN_MOON_SIZE * SUN_MOON_SIZE));
 
         float sunH = sin(sunAngle * 6.2831853);
         float dayF = clamp(sunH * 4.0, 0.0, 1.0);

@@ -1,4 +1,4 @@
-#version 120
+#version 430 compatibility
 
 // LOST TAPE — deferred: Schatten, Nebel, Lichtstreifen auf der OPAKEN Szene.
 // Laeuft VOR den Transluzenten: Glas/Wasser mischen sich danach ueber den
@@ -22,12 +22,26 @@
 #define VL_SAMPLES 16 // [8 12 16 24 32]
 #define VL_DARKEN 0.35 // [0.00 0.20 0.35 0.50 0.70]
 
+#include "/lib/rt_config.glsl"
+
+const float voxelDistance = 64.0;
+/*
+const int colortex4Format = RGBA16;
+const int colortex5Format = RGBA16F;
+const int colortex6Format = RGBA16F;
+const int colortex7Format = R32F;
+const vec4 colortex7ClearColor = vec4(1.0, 1.0, 1.0, 1.0);
+*/
 const int shadowMapResolution = 2048; // [1024 2048 3072 4096]
 const float shadowDistance = 120.0; // [64.0 96.0 120.0 160.0 200.0 256.0]
 const float sunPathRotation = -30.0; // [-40.0 -30.0 -20.0 -10.0 0.0 10.0 20.0 30.0 40.0]
 
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
+uniform sampler2D colortex3;
+uniform sampler2D colortex4;
+uniform vec3 cameraPosition;
+uniform sampler2D colortex7; // Tiefe der Flaechen ohne Partikel
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex2;
 uniform sampler2D shadowtex1;
@@ -46,8 +60,12 @@ uniform float frameTimeCounter;
 uniform float blindness;
 uniform float sunAngle;
 uniform int isEyeInWater;
+uniform float nightVision;
+uniform ivec2 eyeBrightnessSmooth;
 
 varying vec2 texcoord;
+
+#include "/lib/room.glsl"
 
 float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
@@ -56,6 +74,11 @@ float bayer8(vec2 a) { return bayer4(0.5 * a) * 0.25 + bayer4(a); }
 vec3 toShadowClip(vec3 playerPos) {
     return (shadowProjection * (shadowModelView * vec4(playerPos, 1.0))).xyz;
 }
+
+#ifdef RT_ACTIVE
+#include "/lib/rt_common.glsl"
+#include "/lib/rt_trace.glsl"
+#endif
 
 // Schattenkarte abtasten (mit derselben Verzerrung wie shadow.vsh)
 float sampleShadow(vec3 sclip, vec2 texelOff, float biasMul) {
@@ -71,7 +94,7 @@ float sampleShadow(vec3 sclip, vec2 texelOff, float biasMul) {
 
 // View-Position an beliebiger Bildschirmposition rekonstruieren
 vec3 viewPosAt(vec2 uv) {
-    float d = texture2D(depthtex0, uv).x;
+    float d = texture2D(colortex7, uv).x;
     vec4 ndc = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
     vec4 v = gbufferProjectionInverse * ndc;
     return v.xyz / v.w;
@@ -93,13 +116,15 @@ vec3 normalAt(vec2 uv, vec3 c) {
     return normalize(n);
 }
 
+#include "/lib/particle.glsl"
+
 void main() {
     vec4 color = texture2D(colortex0, texcoord);
-    // depthtex0 (Live-Tiefe) IST hier die opake Szene: Transluzente sind
-    // noch nicht gezeichnet. depthtex1 waere riskant — die Kopie wird je
-    // nach Loader erst NACH dem deferred-Pass angelegt und liest dann
-    // leer (alle Distanzen ~0 -> Nebel/Schatten/VL komplett wirkungslos)
-    float depth = texture2D(depthtex0, texcoord).x;
+    bool particle = isParticle(texcoord);
+    // Tiefe aus colortex7 statt depthtex0: Iris 26.3 ignoriert
+    // particles.ordering und zeichnet Partikel VOR diesem Pass. Mit ihrer
+    // Tiefe stanzten sie Vierecke ohne Nebel und mit falschem Licht
+    float depth = texture2D(colortex7, texcoord).x;
     // Hand-Pixel erkennen: depthtex2 = Szene OHNE Hand. Auf der Hand keine
     // Schatten-/SSAO-Tests — die komprimierte Hand-Tiefe liefert falsche
     // Normalen und wuerde den Arm je nach Blickrichtung zur Sonne abdunkeln
@@ -124,19 +149,23 @@ void main() {
     // anheben, damit Inseln und Tuerme nicht im Schwarz verschwinden.
     // Moderat gewaehlt, damit Fackel-/Kerzenlicht nicht uebersteuert.
     // Overworld-Hoehlen sind nie betroffen.
-    if (isEnd && depth < 1.0) color.rgb = color.rgb * 1.4 + 0.05;
+    if (isEnd && depth < 1.0 && !particle) color.rgb = color.rgb * 1.4 + 0.05;
+
+    float aoMul = 1.0;
 
     // ============ Schatten ============
     // im Nether/End gibt es keine Sonne — Schattenkarte dort ueberspringen
 #ifdef SHADOWS
-    if (depth < 1.0 && !isNether && !isEnd && !isHand) {
+    if (depth < 1.0 && !isNether && !isEnd && !isHand && !particle) {
         // nur Flaechen abdunkeln, die Himmelslicht sehen (Hoehlen/Innenraeume bleiben unberuehrt)
         vec4 lmData = texture2D(colortex1, texcoord);
         float skyExp = lmData.y;
         float shStr = SHADOW_STRENGTH * smoothstep(0.05, 0.65, skyExp);
         shStr *= 1.0 - rainStrength * 0.8;
+#ifndef RT_ACTIVE
         // Fackellicht schuetzt vor Schatten-Abdunklung
         shStr *= 1.0 - smoothstep(0.35, 0.85, lmData.x);
+#endif
         // bei sehr flach stehender Sonne/Mond (Daemmerung) reicht die
         // Aufloesung der Schattenkarte nicht mehr — das erzeugt Streifen-
         // muster auf Haengen. Schatten dort sanft ausblenden.
@@ -149,9 +178,16 @@ void main() {
         if (isEyeInWater == 1) shStr = min(shStr * 1.6, 0.95);
 
         if (shStr > 0.005) {
-            vec3 normal = normalAt(texcoord, viewPos);
+            // echte Normale der Flaeche: die aus der Tiefe rekonstruierte
+            // rauscht bei flachem Blick und zeichnet Streifen
+            vec3 nTex = texture2D(colortex4, texcoord).xyz;
+            vec3 normal = dot(nTex, nTex) > 0.01
+                        ? normalize((nTex * 2.0 - 1.0) * mat3(gbufferModelViewInverse))
+                        : normalAt(texcoord, viewPos);
             float NdotL = dot(normal, normalize(shadowLightPosition));
-            float faceLit = smoothstep(0.0, 0.12, NdotL);
+            // streifendes Licht: die Schattenkarte kann das nicht aufloesen
+            // und zeichnet schraege Streifen - solche Flaechen gelten als Schatten
+            float faceLit = smoothstep(0.08, 0.20, NdotL);
             float biasMul = SHADOW_BIAS * clamp(0.25 / max(NdotL, 0.05), 1.0, 5.0);
 
             float sh = 0.0;
@@ -195,18 +231,26 @@ void main() {
     // Objekte werfen weiche Schatten in Ecken und um sich herum —
     // rund um Blocklicht verstaerkt, damit Fackeln eigene Schatten erzeugen
 #ifdef SSAO
-    if (depth < 1.0 && dist < 48.0 && !isHand) {
+    if (depth < 1.0 && dist < 48.0 && !isHand && !particle) {
         vec3 nrm = normalize(cross(dFdx(viewPos), dFdy(viewPos)));
         float torchAO = texture2D(colortex1, texcoord).x;
 
-        float uvRad = 0.35 * gbufferProjection[1][1] * 0.5 / max(dist, 0.5);
+        // Bildschirm-Radius deckeln: direkt vor einem Block wurde er sonst
+        // halb so gross wie das ganze Bild (verstreute Falsch-Schatten)
+        float radY = min(0.35 * gbufferProjection[1][1] * 0.5 / max(dist, 0.5), 0.18);
+        vec2 uvRad = vec2(radY * viewHeight / viewWidth, radY);
         float ang = bayer8(gl_FragCoord.xy) * 6.2831853;
         float ao = 0.0;
         for (int i = 0; i < 8; i++) {
             float a = ang + float(i) * 0.785398;
-            float r = uvRad * (0.3 + 0.7 * float(i) / 7.0);
-            vec2 suv = texcoord + vec2(cos(a), sin(a)) * r;
-            float sd = texture2D(depthtex0, suv).x;
+            float r = 0.3 + 0.7 * float(i) / 7.0;
+            vec2 suv = texcoord + vec2(cos(a), sin(a)) * uvRad * r;
+            // ausserhalb des Bildes gibt es keine echte Tiefe
+            if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
+            float sd = texture2D(colortex7, suv).x;
+            // die Hand ueberspringen: ihre gestauchte Tiefe liegt scheinbar
+            // direkt vor der Kamera und warf Schatten auf nahe Bloecke
+            if (sd < texture2D(depthtex2, suv).x - 1.0e-6) continue;
             vec4 sndc = vec4(suv * 2.0 - 1.0, sd * 2.0 - 1.0, 1.0);
             vec4 sv4 = gbufferProjectionInverse * sndc;
             vec3 diffV = sv4.xyz / sv4.w - viewPos;
@@ -218,7 +262,45 @@ void main() {
 
         float aoStr = SSAO_STRENGTH * (0.6 + 0.6 * smoothstep(0.2, 0.8, torchAO));
         float distFade = 1.0 - smoothstep(32.0, 48.0, dist);
-        color.rgb *= 1.0 - clamp(ao * aoStr, 0.0, 0.7) * distFade;
+        aoMul = 1.0 - clamp(ao * aoStr, 0.0, 0.7) * distFade;
+        color.rgb *= aoMul;
+    }
+#endif
+
+    // ============ Blocklicht (Raytracing) ============
+    float vivid = 0.0;
+#ifdef RT_ACTIVE
+    vec3 rtLight = vec3(0.0);
+    vec3 rtSpec = vec3(0.0);
+    float rtFactor = 0.0; // 0 = dieses Pixel bekommt kein Blocklicht
+    vec4 albedo = texture2D(colortex3, texcoord);
+    if (depth < 1.0 && !isHand && !particle && albedo.a > 0.5) {
+        vec4 nm = texture2D(colortex4, texcoord);
+        if (nm.a > 0.9) {
+            // die Lichtquelle selbst leuchtet, helle Texel am staerksten
+            float a = dot(albedo.rgb, vec3(0.299, 0.587, 0.114));
+            color.rgb += albedo.rgb * (0.30 + 0.90 * smoothstep(0.35, 0.80, a));
+            vivid = COLOR_VIVID;
+        } else {
+            vec3 n = normalize(nm.xyz * 2.0 - 1.0);
+            vec2 lm = texture2D(colortex1, texcoord).xy;
+            float blockL = clamp((lm.x - 0.03125) / 0.9375, 0.0, 1.0);
+            vec3 viewDir = normalize(playerPos - gbufferModelViewInverse[3].xyz);
+            vec3 p = playerPos + fract(cameraPosition) + vec3(VOXEL_DIM / 2)
+                   + n * (0.02 + dist * 0.0015);
+
+            int slot = int(bayer4(gl_FragCoord.xy) * 16.0 + 0.5);
+            vec3 spec;
+            rtLight = rtLighting(p, n, reflect(viewDir, n), blockL, slot, spec) * RT_STRENGTH;
+            // bei Tageslicht faellt Fackellicht kaum auf
+            float day = clamp(sin(sunAngle * 6.2831853) * 4.0, 0.0, 1.0);
+            float damp = 1.0 - 0.7 * lm.y * day;
+#ifdef REFLECTIONS
+            // Glanzlichter auf glatten Bloecken
+            if (nm.a > 0.1) rtSpec = spec * (nm.a > 0.3 ? 0.9 : 0.45) * REFLECTION_STRENGTH;
+#endif
+            rtFactor = aoMul * damp;
+        }
     }
 #endif
 
@@ -342,8 +424,24 @@ void main() {
     // NICHT gezeichnet: sie mischen sich anschliessend ueber diese fertig
     // benebelte Szene und benebeln sich dabei selbst an ihrer eigenen
     // Distanz (layerFog in den gbuffers-Programmen) — Vanilla-Modell.
+    // lichtlose Raeume/Hoehlen: Nebel abdunkeln, wenn weder Kamera noch
+    // Flaeche Himmelslicht sehen (sonst leuchtet er grau im Dunkeln)
+    float skySeen = depth >= 1.0 ? 1.0 : texture2D(colortex1, texcoord).y;
+    fogC *= roomShade(max(skySeen, float(eyeBrightnessSmooth.y) / 240.0), fogColor, nightVision);
+
+    if (particle) fog = 0.0;
     color.rgb = mix(color.rgb, fogC, fog);
 
+#ifdef RT_ACTIVE
+/* DRAWBUFFERS:0356 */
+    gl_FragData[0] = color;
+    // Alpha: wie viel farbiges Licht hier liegt (final entsaettigt dort weniger)
+    gl_FragData[1] = vec4(albedo.rgb, vivid * (1.0 - fog));
+    // der Nebel liegt schon auf color: das Licht wird entsprechend gedaempft
+    gl_FragData[2] = vec4(rtLight, rtFactor * (1.0 - fog));
+    gl_FragData[3] = vec4(rtSpec, 1.0);
+#else
 /* DRAWBUFFERS:0 */
     gl_FragData[0] = color;
+#endif
 }

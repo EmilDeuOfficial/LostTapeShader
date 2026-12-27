@@ -4,10 +4,15 @@ An analog-horror shaderpack for Iris and Oculus. Dense breathing fog swallows th
 
 It is built on the classic fixed-function pipeline (GLSL 120) rather than a heavy PBR setup, so it runs fast even on weak GPUs while still hitting that Somber-style found-footage look.
 
+<p align="center">
+  <a href="https://ko-fi.com/emildeu"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=6" alt="Support me on Ko-fi" height="60"></a>
+</p>
+
 ## Features
 
 - **Breathing fog**: dense exponential fog that slowly swells and recedes, with adjustable start distance and sky swallowing
 - **Real shadows**: distortion-mapped shadow maps including entities, with adjustable strength, softness (hard, PCF soft, very soft), resolution, distance and sun path tilt
+- **Raytraced shadows** (Iris only): torches, lanterns, lava and other light blocks cast real soft shadows with colored light. Slabs, stairs, fences, doors and modded blocks cast shadows in their own shape
 - **Volumetric light shafts**: god rays marched through the shadow map. Fog darkens inside shadow columns, so bright streaks run along shadow edges
 - **Contact shadows (SSAO)**: objects cast soft screen-space shadows in corners and around block light, so torches produce visible shading
 - **Smart torch light**: block light is exempt from the darkness curve and protects lit areas from shadow darkening, while caves stay pitch black
@@ -23,6 +28,7 @@ It is built on the classic fixed-function pipeline (GLSL 120) rather than a heav
 |---|---|
 | ![Screenshot 1](img/2026-08-07_17.11.36.jpg) | ![Screenshot 2](img/2026-08-07_17.13.15.jpg) |
 | ![Screenshot 3](img/2026-08-07_17.13.56.jpg) | ![Screenshot 4](img/2026-08-07_17.14.42.jpg) |
+| ![Raytraced shadows](img/raytraced_shadows.jpg) | |
 
 ## Requirements
 

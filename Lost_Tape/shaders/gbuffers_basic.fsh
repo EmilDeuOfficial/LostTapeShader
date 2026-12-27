@@ -3,6 +3,7 @@
 varying vec4 glcolor;
 
 void main() {
-/* DRAWBUFFERS:0 */
+/* DRAWBUFFERS:07 */
     gl_FragData[0] = glcolor;
+    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
 }

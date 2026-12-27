@@ -7,6 +7,7 @@
 
 uniform float viewWidth;
 uniform float viewHeight;
+uniform mat4 gbufferModelViewInverse;
 
 attribute vec4 mc_Entity;
 
@@ -15,15 +16,19 @@ varying vec2 lmcoord;
 varying vec4 glcolor;
 varying float viewDist;
 varying float blockId;
+varying vec3 worldNormal;
+varying vec3 viewPosition;
 
 void main() {
     texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
     lmcoord  = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
     glcolor  = gl_Color;
     blockId  = mc_Entity.x;
+    worldNormal = mat3(gbufferModelViewInverse) * normalize(gl_NormalMatrix * gl_Normal);
 
     vec4 vpos = gl_ModelViewMatrix * gl_Vertex;
     viewDist = length(vpos.xyz);
+    viewPosition = vpos.xyz;
     vec4 clip = gl_ProjectionMatrix * vpos;
 
 #ifdef VERTEX_SNAP

@@ -57,14 +57,18 @@ void main() {
     col.b = texture2D(colortex2, uv + ca).b;
 
     // ausgeblichene Schwarztoene (VHS-Look)
-    col = vec3(BLACK_LIFT) * vec3(0.80, 0.95, 0.85) + col * (1.0 - BLACK_LIFT);
+    // echtes Schwarz (lichtlose Raeume) wird nicht angehoben
+    float lift = BLACK_LIFT * smoothstep(0.0, 0.12, dot(col, vec3(0.299, 0.587, 0.114)));
+    col = vec3(lift) * vec3(0.80, 0.95, 0.85) + col * (1.0 - lift);
 
     // Kontrast
     col = (col - 0.5) * CONTRAST + 0.5;
 
     // Entsaettigung
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(vec3(lum), col, SATURATION);
+    // farbiges Fackellicht wird nicht mit entsaettigt
+    float vivid = texture2D(colortex2, uv).a;
+    col = mix(vec3(lum), col, mix(SATURATION, max(SATURATION, 1.05), vivid));
 
     // Farbstich
 #if TINT_MODE == 0
@@ -74,7 +78,7 @@ void main() {
 #else
     vec3 tint = vec3(0.90, 0.97, 1.08); // kaltes Blau
 #endif
-    col *= mix(vec3(1.0), tint, TINT_STRENGTH);
+    col *= mix(vec3(1.0), tint, TINT_STRENGTH * (1.0 - vivid));
 
     col = clamp(col, 0.0, 1.0);
 
@@ -86,7 +90,7 @@ void main() {
     // animiertes Filmkorn, in Schatten staerker
     float g = hash(uv * vec2(viewWidth, viewHeight)
                    + vec2(fract(frameTimeCounter) * 61.7, fract(frameTimeCounter * 0.77) * 123.4));
-    col += (g - 0.5) * GRAIN_STRENGTH * (1.0 - lum * 0.5);
+    col += (g - 0.5) * GRAIN_STRENGTH * (1.0 - lum * 0.5) * mix(0.25, 1.0, smoothstep(0.0, 0.15, lum));
 
 #ifdef SCANLINES
     float sl = 0.5 + 0.5 * sin(gl_FragCoord.y * 3.14159265);

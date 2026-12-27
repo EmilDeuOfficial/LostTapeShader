@@ -10,7 +10,8 @@
 #define FOG_LIMIT 128.0 // [64.0 96.0 128.0 160.0 192.0 256.0 512.0]
 #define FOG_BREATHING // langsames An- und Abschwellen des Nebels
 
-uniform sampler2D texture;
+// gtexture statt texture: Standard-Name in Iris (Partikel unter Vulkan)
+uniform sampler2D gtexture;
 uniform sampler2D lightmap;
 uniform float sunAngle;
 uniform int heldBlockLightValue;
@@ -23,11 +24,17 @@ uniform float rainStrength;
 uniform float blindness;
 uniform float frameTimeCounter;
 uniform int isEyeInWater;
+uniform float nightVision;
+uniform ivec2 eyeBrightnessSmooth;
 
 varying vec2 texcoord;
 varying vec2 lmcoord;
 varying vec4 glcolor;
 varying float viewDist;
+
+#include "/lib/rt_config.glsl"
+
+#include "/lib/room.glsl"
 
 // Schicht-Nebel: dieselbe Formel wie der Hintergrund-Nebel in deferred —
 // jede transluzente Schicht benebelt sich beim Zeichnen an ihrer EIGENEN
@@ -57,12 +64,16 @@ vec3 layerFog(vec3 col, float distV) {
     float wallEnd = min(FOG_LIMIT, far * 0.85);
     fogA = max(fogA, smoothstep(wallEnd * 0.2, wallEnd, distV));
     fogA = min(fogA / 0.97, 1.0);
+    // in lichtlosen Raeumen ist auch der Nebel dunkel
+    fc *= roomShade(max(lmcoord.y, float(eyeBrightnessSmooth.y) / 240.0), fogColor, nightVision);
     return mix(col, fc, fogA);
 }
 
 void main() {
-    vec4 color = texture2D(texture, texcoord) * glcolor;
-    if (color.a < 0.01) discard;
+    vec4 color = texture2D(gtexture, texcoord) * glcolor;
+    // wie Vanilla: fast unsichtbare Texel duerfen keine Tiefe schreiben, sonst
+    // stanzen Partikel Vierecke ohne Nebel in die Welt
+    if (color.a < 0.1) discard;
 
     vec3 light = texture2D(lightmap, lmcoord).rgb;
     light = pow(light, vec3(LIGHT_GAMMA));
@@ -70,10 +81,18 @@ void main() {
     // Fackeln & Co. von der Abdunklung ausnehmen: Blocklicht separat samplen
     vec3 torchLight = texture2D(lightmap, vec2(lmcoord.x, 0.03125)).rgb;
     light = max(light, torchLight * BLOCKLIGHT_BOOST);
+#ifdef RT_ACTIVE
+    // die Waende sind per Raytracing heller beleuchtet: Partikel ziehen mit,
+    // sonst haengen sie als dunkle Vierecke davor
+    light = max(light, vec3(1.00, 0.76, 0.55) * pow(clamp(lmcoord.x, 0.0, 1.0), 1.4));
+#endif
 
     // Mondlicht: hellt Naechte auf, nur wo Himmel sichtbar ist (Hoehlen bleiben dunkel)
     float nightF = clamp(-sin(sunAngle * 6.2831853) * 4.0, 0.0, 1.0);
     light += vec3(0.035, 0.045, 0.065) * (NIGHT_BRIGHTNESS * nightF * lmcoord.y);
+
+    // ohne Himmels- und Blocklicht wird es fast schwarz
+    light *= roomShade(max(lmcoord.x, lmcoord.y), fogColor, nightVision);
 
 #ifdef HAND_LIGHT
     // dynamisches Licht: gehaltene Fackeln & Co. beleuchten die Umgebung
@@ -99,9 +118,17 @@ void main() {
     // Selbst-Benebelung an der eigenen Distanz (Vanilla-Modell)
     color.rgb = layerFog(color.rgb, viewDist);
 
-/* DRAWBUFFERS:01 */
+#ifdef RT_ACTIVE
+/* DRAWBUFFERS:013 */
     gl_FragData[0] = color;
     // Lightmap nur fuer volldeckende Texel — halbtransparente Partikel
     // sollen die Lichtdaten des Gelaendes dahinter nicht verfaelschen
     gl_FragData[1] = vec4(lmcoord, 0.0, step(0.9, color.a));
+    // das farbige Licht dahinter wird um die Deckkraft des Partikels gedimmt
+    gl_FragData[2] = vec4(0.0, 0.0, 0.0, color.a);
+#else
+/* DRAWBUFFERS:01 */
+    gl_FragData[0] = color;
+    gl_FragData[1] = vec4(lmcoord, 0.0, step(0.9, color.a));
+#endif
 }

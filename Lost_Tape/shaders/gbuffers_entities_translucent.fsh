@@ -29,11 +29,15 @@ uniform float rainStrength;
 uniform float blindness;
 uniform float frameTimeCounter;
 uniform int isEyeInWater;
+uniform float nightVision;
+uniform ivec2 eyeBrightnessSmooth;
 
 varying vec2 texcoord;
 varying vec2 lmcoord;
 varying vec4 glcolor;
 varying float viewDist;
+
+#include "/lib/room.glsl"
 
 // Schicht-Nebel: dieselbe Formel wie der Hintergrund-Nebel in deferred —
 // jede transluzente Schicht benebelt sich beim Zeichnen an ihrer EIGENEN
@@ -63,6 +67,8 @@ vec3 layerFog(vec3 col, float distV) {
     float wallEnd = min(FOG_LIMIT, far * 0.85);
     fogA = max(fogA, smoothstep(wallEnd * 0.2, wallEnd, distV));
     fogA = min(fogA / 0.97, 1.0);
+    // in lichtlosen Raeumen ist auch der Nebel dunkel
+    fc *= roomShade(max(lmcoord.y, float(eyeBrightnessSmooth.y) / 240.0), fogColor, nightVision);
     return mix(col, fc, fogA);
 }
 
@@ -83,6 +89,9 @@ void main() {
     // Mondlicht: hellt Naechte auf, nur wo Himmel sichtbar ist (Hoehlen bleiben dunkel)
     float nightF = clamp(-sin(sunAngle * 6.2831853) * 4.0, 0.0, 1.0);
     light += vec3(0.035, 0.045, 0.065) * (NIGHT_BRIGHTNESS * nightF * lmcoord.y);
+
+    // ohne Himmels- und Blocklicht wird es fast schwarz
+    light *= roomShade(max(lmcoord.x, lmcoord.y), fogColor, nightVision);
 
 #ifdef HAND_LIGHT
     // dynamisches Licht: gehaltene Fackeln & Co. beleuchten die Umgebung
@@ -108,7 +117,8 @@ void main() {
     // Selbst-Benebelung an der eigenen Distanz (Vanilla-Modell)
     color.rgb = layerFog(color.rgb, viewDist);
 
-/* DRAWBUFFERS:0 */
+/* DRAWBUFFERS:07 */
     // kein colortex1: der deferred-Pass hat die Lichtdaten bereits gelesen
     gl_FragData[0] = color;
+    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
 }

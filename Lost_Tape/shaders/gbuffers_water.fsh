@@ -5,7 +5,7 @@
 #define BLOCKLIGHT_BOOST 1.25 // [0.50 0.75 1.00 1.25 1.50 1.75 2.00]
 #define HAND_LIGHT // dynamisches Licht von Fackeln & Co. in der Hand
 #define HAND_LIGHT_STRENGTH 1.00 // [0.50 0.75 1.00 1.25 1.50 2.00]
-#define WATER_OPACITY 0.45 // [0.30 0.40 0.45 0.50 0.60 0.75 0.90 1.00]
+#define WATER_OPACITY 0.90 // [0.30 0.40 0.45 0.50 0.60 0.75 0.90 1.00]
 #define FOG_DENSITY 1.00 // [0.00 0.25 0.50 0.75 1.00 1.25 1.50 2.00 2.50 3.00]
 #define FOG_START 8.0 // [0.0 4.0 8.0 12.0 16.0 24.0 32.0 48.0 64.0 96.0 128.0]
 #define FOG_LIMIT 128.0 // [64.0 96.0 128.0 160.0 192.0 256.0 512.0]
@@ -24,12 +24,34 @@ uniform float rainStrength;
 uniform float blindness;
 uniform float frameTimeCounter;
 uniform int isEyeInWater;
+uniform float nightVision;
+uniform ivec2 eyeBrightnessSmooth;
 
 varying vec2 texcoord;
 varying vec2 lmcoord;
 varying vec4 glcolor;
 varying float viewDist;
 varying float blockId;
+varying vec3 worldNormal;
+varying vec3 viewPosition;
+
+#include "/lib/rt_config.glsl"
+
+#ifdef REFLECTIONS
+uniform sampler2D colortex5; // fertige opake Szene (deferred2)
+uniform sampler2D depthtex1; // Tiefe ohne Transluzente
+uniform mat4 gbufferProjection;
+uniform mat4 gbufferProjectionInverse;
+uniform mat4 gbufferModelView;
+uniform mat4 gbufferModelViewInverse;
+uniform vec3 cameraPosition;
+uniform float viewWidth;
+uniform float viewHeight;
+
+#include "/lib/reflect.glsl"
+#endif
+
+#include "/lib/room.glsl"
 
 // Schicht-Nebel: dieselbe Formel wie der Hintergrund-Nebel in deferred —
 // jede transluzente Schicht benebelt sich beim Zeichnen an ihrer EIGENEN
@@ -59,6 +81,8 @@ vec3 layerFog(vec3 col, float distV) {
     float wallEnd = min(FOG_LIMIT, far * 0.85);
     fogA = max(fogA, smoothstep(wallEnd * 0.2, wallEnd, distV));
     fogA = min(fogA / 0.97, 1.0);
+    // in lichtlosen Raeumen ist auch der Nebel dunkel
+    fc *= roomShade(max(lmcoord.y, float(eyeBrightnessSmooth.y) / 240.0), fogColor, nightVision);
     return mix(col, fc, fogA);
 }
 
@@ -78,6 +102,9 @@ void main() {
         float nightF = clamp(-sin(sunAngle * 6.2831853) * 4.0, 0.0, 1.0);
         light += vec3(0.035, 0.045, 0.065) * (NIGHT_BRIGHTNESS * nightF * lmcoord.y);
     }
+
+    // ohne Himmels- und Blocklicht wird es fast schwarz
+    light *= roomShade(max(lmcoord.x, lmcoord.y), fogColor, nightVision);
 
 #ifdef HAND_LIGHT
     // dynamisches Licht: gehaltene Fackeln & Co. beleuchten die Umgebung
@@ -104,7 +131,9 @@ void main() {
     if (blockId > 10007.5 && blockId < 10008.5) {
         // Wasser durchsichtiger: die Blockfarben am Grund kommen durch
         color.rgb *= vec3(0.92, 0.97, 0.95);
-        color.a *= WATER_OPACITY;
+        // von oben deutlich deckender; von unten bleibt der Blick nach
+        // draussen so klar wie bisher
+        color.a *= (isEyeInWater == 1) ? min(WATER_OPACITY, 0.45) : WATER_OPACITY;
     } else if (blockId > 10008.5 && blockId < 10009.5) {
         // Nether-Portal: kraeftiger deckend UND Saettigung vorverstaerkt,
         // damit das Lila das entsaettigende Analog-Grading uebersteht —
@@ -118,12 +147,53 @@ void main() {
         color.rgb = clamp(mix(vec3(tLum), color.rgb, 1.12), 0.0, 1.0);
     }
 
+#ifdef REFLECTIONS
+    bool isWater = blockId > 10007.5 && blockId < 10008.5;
+    bool isPortal = blockId > 10008.5 && blockId < 10009.5;
+    if (isEyeInWater == 0 && !isPortal) {
+        vec3 nWorld = normalize(worldNormal);
+        // leichte Wellen auf dem Wasser
+        if (isWater && nWorld.y > 0.9) {
+            vec3 w = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + cameraPosition;
+            nWorld.x += 0.018 * sin(w.x * 2.1 + w.z * 0.7 + frameTimeCounter * 1.6);
+            nWorld.z += 0.018 * sin(w.z * 2.6 - w.x * 0.9 + frameTimeCounter * 1.3);
+            nWorld = normalize(nWorld);
+        }
+        vec3 n = normalize(mat3(gbufferModelView) * nWorld);
+        vec3 v = normalize(viewPosition);
+        float amount = min(reflFresnel(isWater ? 0.06 : 0.05, v, n), isWater ? 0.75 : 0.35);
+        amount *= REFLECTION_STRENGTH * (1.0 - smoothstep(48.0, 80.0, viewDist));
+
+        vec4 hit = traceReflection(depthtex1, viewPosition + n * (0.03 + 0.002 * viewDist),
+                                   reflect(v, n), 0.5);
+        vec3 img = vec3(0.0);
+        float found = 0.0;
+        if (hit.w > 0.5) {
+            img = texture2D(colortex5, hit.xy).rgb;
+            found = reflEdge(hit.xy);
+        }
+        // Wasser unter freiem Himmel spiegelt ihn auch ausserhalb des Bildes
+        if (isWater) {
+            vec3 sky = fogColor * vec3(0.80, 0.85, 0.82);
+            float open = smoothstep(0.5, 0.95, lmcoord.y);
+            img = mix(sky, img, found);
+            found = max(found, open);
+        }
+        amount = clamp(amount * found, 0.0, 0.85);
+        // Spiegelbild UEBER die Schicht legen (passend zum Alpha-Blending)
+        float alpha = 1.0 - (1.0 - color.a) * (1.0 - amount);
+        color.rgb = (img * amount + color.rgb * color.a * (1.0 - amount)) / max(alpha, 0.001);
+        color.a = alpha;
+    }
+#endif
+
     // Selbst-Benebelung an der eigenen Distanz: der Hintergrund ist vom
     // deferred-Pass bereits fertig benebelt, diese Schicht mischt sich
     // mit ihrem eigenen Nebel darueber (Vanilla-Modell)
     color.rgb = layerFog(color.rgb, viewDist);
 
-/* DRAWBUFFERS:0 */
+/* DRAWBUFFERS:07 */
     // kein Schreiben in colortex1: die Lichtdaten des Bodens HINTER dem Glas bleiben erhalten
     gl_FragData[0] = color;
+    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
 }

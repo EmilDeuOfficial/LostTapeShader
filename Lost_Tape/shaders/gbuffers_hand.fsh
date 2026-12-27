@@ -9,6 +9,8 @@
 uniform sampler2D texture;
 uniform sampler2D lightmap;
 uniform float sunAngle;
+uniform vec3 fogColor;
+uniform float nightVision;
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
 uniform int heldItemId;
@@ -18,6 +20,8 @@ varying vec2 texcoord;
 varying vec2 lmcoord;
 varying vec4 glcolor;
 varying float viewDist;
+
+#include "/lib/room.glsl"
 
 void main() {
     vec4 color = texture2D(texture, texcoord) * glcolor;
@@ -33,6 +37,9 @@ void main() {
     // Mondlicht: hellt Naechte auf, nur wo Himmel sichtbar ist (Hoehlen bleiben dunkel)
     float nightF = clamp(-sin(sunAngle * 6.2831853) * 4.0, 0.0, 1.0);
     light += vec3(0.035, 0.045, 0.065) * (NIGHT_BRIGHTNESS * nightF * lmcoord.y);
+
+    // ohne Himmels- und Blocklicht wird es fast schwarz
+    light *= roomShade(max(lmcoord.x, lmcoord.y), fogColor, nightVision);
 
 #ifdef HAND_LIGHT
     // dynamisches Licht: gehaltene Fackeln & Co. beleuchten die Umgebung
@@ -57,11 +64,12 @@ void main() {
 
     color.rgb *= light;
 
-/* DRAWBUFFERS:01 */
+/* DRAWBUFFERS:017 */
     gl_FragData[0] = color;
     // Alpha steuert das Blending: transluzente Bloecke in der Hand (Eis,
     // Buntglas) duerfen ihre Hand-Lightmap NICHT ueber die Lichtdaten des
     // Gelaendes dahinter schmieren (falsche Schatten-/SSAO-Staerke dort) —
     // Alpha 0 laesst colortex1 beim Blending unangetastet
     gl_FragData[1] = vec4(lmcoord, 0.0, step(0.9, color.a));
+    gl_FragData[2] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
 }

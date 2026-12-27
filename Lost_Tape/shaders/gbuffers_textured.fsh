@@ -5,13 +5,16 @@
 #define FOG_LIMIT 128.0 // [64.0 96.0 128.0 160.0 192.0 256.0 512.0]
 #define FOG_BREATHING // langsames An- und Abschwellen des Nebels
 
-uniform sampler2D texture;
+// gtexture statt texture: Standard-Name in Iris (Partikel unter Vulkan)
+uniform sampler2D gtexture;
 uniform vec3 fogColor;
 uniform float far;
 uniform float rainStrength;
 uniform float blindness;
 uniform float frameTimeCounter;
 uniform int isEyeInWater;
+
+#include "/lib/rt_config.glsl"
 
 varying vec2 texcoord;
 varying vec4 glcolor;
@@ -49,12 +52,20 @@ vec3 layerFog(vec3 col, float distV) {
 }
 
 void main() {
-    vec4 color = texture2D(texture, texcoord) * glcolor;
-    if (color.a < 0.01) discard;
+    vec4 color = texture2D(gtexture, texcoord) * glcolor;
+    // wie Vanilla: fast unsichtbare Texel duerfen keine Tiefe schreiben, sonst
+    // stanzen Partikel Vierecke ohne Nebel in die Welt
+    if (color.a < 0.1) discard;
 
     // Selbst-Benebelung an der eigenen Distanz (Vanilla-Modell)
     color.rgb = layerFog(color.rgb, viewDist);
 
+#ifdef RT_ACTIVE
+/* DRAWBUFFERS:03 */
+    gl_FragData[0] = color;
+    gl_FragData[1] = vec4(0.0, 0.0, 0.0, color.a);
+#else
 /* DRAWBUFFERS:0 */
     gl_FragData[0] = color;
+#endif
 }
