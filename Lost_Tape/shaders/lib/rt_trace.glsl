@@ -37,12 +37,50 @@ bool rtShape(ivec3 v, uint code, vec3 a, vec3 dir, vec3 inv, float t0, float t1)
     return false;
 }
 
+// die Spielfigur steht nicht in der Voxel-Karte, soll aber auch im Fackellicht
+// einen Schatten werfen: drei Quader fuer Beine, Koerper und Kopf
+uniform vec3 eyePosition; // Augen der Spielfigur, auch in der 3. Person
+uniform bool is_invisible;
+uniform bool isSpectator;
+
+bool insideBox(vec3 p, vec3 lo, vec3 hi) {
+    return all(greaterThan(p, lo)) && all(lessThan(p, hi));
+}
+
+// kreuzt die Strecke a..b den Quader?
+bool crossesBox(vec3 a, vec3 inv, vec3 lo, vec3 hi) {
+    vec3 t0 = (lo - a) * inv;
+    vec3 t1 = (hi - a) * inv;
+    vec3 near_ = min(t0, t1);
+    vec3 far_ = max(t0, t1);
+    float enter = max(max(near_.x, near_.y), near_.z);
+    float leave = min(min(far_.x, far_.y), far_.z);
+    return leave > max(enter, 0.0) && enter < 1.0;
+}
+
+bool rtPlayer(vec3 a, vec3 b) {
+    if (is_invisible || isSpectator) return false;
+    vec3 feet = eyePosition - floor(cameraPosition) + vec3(VOXEL_DIM / 2) - vec3(0.0, 1.62, 0.0);
+    // Punkte auf der Figur selbst und eine Fackel, in der man steht, zaehlen
+    // nicht - der Boden unter den Fuessen schon
+    vec3 bodyLo = feet + vec3(-0.38, 0.10, -0.38);
+    vec3 bodyHi = feet + vec3(0.38, 1.98, 0.38);
+    if (insideBox(a, bodyLo, bodyHi) || insideBox(b, bodyLo, bodyHi)) return false;
+
+    vec3 d = b - a;
+    vec3 inv = 1.0 / mix(d, vec3(1.0e-5), lessThan(abs(d), vec3(1.0e-5)));
+    return crossesBox(a, inv, feet + vec3(-0.22, 0.00, -0.22), feet + vec3(0.22, 0.75, 0.22))
+        || crossesBox(a, inv, feet + vec3(-0.30, 0.75, -0.30), feet + vec3(0.30, 1.45, 0.30))
+        || crossesBox(a, inv, feet + vec3(-0.25, 1.45, -0.25), feet + vec3(0.25, 1.90, 0.25));
+}
+
 // Durchlass auf dem Weg von a nach b (Voxel-Koordinaten), DDA ueber alle
 // Bloecke dazwischen. 0 = verdeckt, sonst die Farbe durch Buntglas.
 vec3 rtTrace(vec3 a, vec3 b) {
     vec3 d = b - a;
     float len = length(d);
     if (len < 0.001) return vec3(1.0);
+    if (rtPlayer(a, b)) return vec3(0.0);
     vec3 dir = d / len;
 
     ivec3 v = ivec3(floor(a));

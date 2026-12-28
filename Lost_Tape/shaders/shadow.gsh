@@ -18,8 +18,6 @@ in vec3 vMid[];
 in float vEmit[];
 in float vId[];
 
-uniform vec3 cameraPosition;
-
 out vec2 texcoord;
 out vec4 glcolor;
 
@@ -205,20 +203,7 @@ void voxelize() {
 }
 #endif
 
-// die eigene Spielfigur wirft keinen Schatten: aus der Ich-Sicht sah das wie
-// ein falscher Schatten auf Bloecken direkt neben einem aus. Sie ist alles
-// ohne at_midBlock, das komplett in einer schmalen Saeule um die Kamera liegt
-bool ownBody() {
-    for (int i = 0; i < 3; i++) {
-        if (dot(vMid[i], vMid[i]) > 0.5) return false;
-        vec3 p = vPos[i] - fract(cameraPosition);
-        if (length(p.xz) > 0.8 || p.y > 0.5 || p.y < -2.0) return false;
-    }
-    return true;
-}
-
 void main() {
-    if (ownBody()) return;
 #ifdef RT_ACTIVE
     voxelize();
 #endif
