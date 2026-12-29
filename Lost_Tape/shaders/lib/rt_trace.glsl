@@ -4,7 +4,7 @@ uniform usampler3D voxelSampler;
 uniform usampler3D shapeSampler;
 uniform usampler3D lampSampler;
 
-#define RT_LIGHTS_TRACED 6
+#define RT_LIGHTS_TRACED 4
 
 // trifft der Strahl die Form eines Blocks? DDA durch seine 8x8x8 Teilwuerfel
 // zwischen den Strahl-Parametern t0 (Eintritt) und t1 (Austritt)
@@ -24,7 +24,7 @@ bool rtShape(ivec3 v, uint code, vec3 a, vec3 dir, vec3 inv, float t0, float t1)
             if (c[k] == 0 && (code & faceBit(k, false)) != 0u) return true;
             if (c[k] == 7 && (code & faceBit(k, true)) != 0u) return true;
         }
-        ivec3 s = v * 8 + c;
+        ivec3 s = (v - SHAPE_MIN) * 8 + c;
         uint bits = texelFetch(shapeSampler, ivec3(s.x >> 5, s.y, s.z), 0).r;
         if ((bits & (1u << (s.x & 31))) != 0u) return true;
 
@@ -37,42 +37,49 @@ bool rtShape(ivec3 v, uint code, vec3 a, vec3 dir, vec3 inv, float t0, float t1)
     return false;
 }
 
-// die Spielfigur steht nicht in der Voxel-Karte, soll aber auch im Fackellicht
-// einen Schatten werfen: drei Quader fuer Beine, Koerper und Kopf
-uniform vec3 eyePosition; // Augen der Spielfigur, auch in der 3. Person
-uniform bool is_invisible;
-uniform bool isSpectator;
+// durch Laub und Haengepflanzen faellt ein Teil des Lichts, als Flecken
+#define RT_LEAF_PASS 0.55
 
-bool insideBox(vec3 p, vec3 lo, vec3 hi) {
-    return all(greaterThan(p, lo)) && all(lessThan(p, hi));
-}
+#ifdef RT_PLAYER
+#include "/lib/rt_player.glsl"
 
-// kreuzt die Strecke a..b den Quader?
-bool crossesBox(vec3 a, vec3 inv, vec3 lo, vec3 hi) {
-    vec3 t0 = (lo - a) * inv;
-    vec3 t1 = (hi - a) * inv;
-    vec3 near_ = min(t0, t1);
-    vec3 far_ = max(t0, t1);
+// trifft die Strecke a..b die eigene Figur? Erst der Kasten um sie, dann die
+// Dreiecke
+bool rtPlayer(vec3 a, vec3 b) {
+    if (playerReady == 0u) return false;
+    // weiter weg lohnt der genaue Schatten nicht (spart sehr viel)
+    if (distance(a, (playerLo.xyz + playerHi.xyz) * 0.5) > 10.0) return false;
+    vec3 d = b - a;
+    // eine Fackel, in der man steht, wird nicht verdeckt
+    if (all(greaterThan(b, playerLo.xyz)) && all(lessThan(b, playerHi.xyz))) return false;
+    vec3 inv = 1.0 / mix(d, vec3(1.0e-6), lessThan(abs(d), vec3(1.0e-6)));
+    vec3 t0 = (playerLo.xyz - a) * inv;
+    vec3 t1 = (playerHi.xyz - a) * inv;
+    vec3 near_ = min(t0, t1), far_ = max(t0, t1);
     float enter = max(max(near_.x, near_.y), near_.z);
     float leave = min(min(far_.x, far_.y), far_.z);
-    return leave > max(enter, 0.0) && enter < 1.0;
-}
+    if (leave < max(enter, 0.0) || enter > 1.0) return false;
 
-bool rtPlayer(vec3 a, vec3 b) {
-    if (is_invisible || isSpectator) return false;
-    vec3 feet = eyePosition - floor(cameraPosition) + vec3(VOXEL_DIM / 2) - vec3(0.0, 1.62, 0.0);
-    // Punkte auf der Figur selbst und eine Fackel, in der man steht, zaehlen
-    // nicht - der Boden unter den Fuessen schon
-    vec3 bodyLo = feet + vec3(-0.38, 0.10, -0.38);
-    vec3 bodyHi = feet + vec3(0.38, 1.98, 0.38);
-    if (insideBox(a, bodyLo, bodyHi) || insideBox(b, bodyLo, bodyHi)) return false;
-
-    vec3 d = b - a;
-    vec3 inv = 1.0 / mix(d, vec3(1.0e-5), lessThan(abs(d), vec3(1.0e-5)));
-    return crossesBox(a, inv, feet + vec3(-0.22, 0.00, -0.22), feet + vec3(0.22, 0.75, 0.22))
-        || crossesBox(a, inv, feet + vec3(-0.30, 0.75, -0.30), feet + vec3(0.30, 1.45, 0.30))
-        || crossesBox(a, inv, feet + vec3(-0.25, 1.45, -0.25), feet + vec3(0.25, 1.90, 0.25));
+    float skip = 0.05 / max(length(d), 0.001); // nicht die eigene Haut
+    for (uint i = 0u; i < playerReady; i++) {
+        vec3 p0 = readyVerts[i * 3u].xyz;
+        vec3 e1 = readyVerts[i * 3u + 1u].xyz - p0;
+        vec3 e2 = readyVerts[i * 3u + 2u].xyz - p0;
+        vec3 h = cross(d, e2);
+        float det = dot(e1, h);
+        if (abs(det) < 1.0e-8) continue;
+        vec3 s = a - p0;
+        float u = dot(s, h) / det;
+        if (u < 0.0 || u > 1.0) continue;
+        vec3 q = cross(s, e1);
+        float v = dot(d, q) / det;
+        if (v < 0.0 || u + v > 1.0) continue;
+        float t = dot(e2, q) / det;
+        if (t > skip && t < 1.0) return true;
+    }
+    return false;
 }
+#endif
 
 // Durchlass auf dem Weg von a nach b (Voxel-Koordinaten), DDA ueber alle
 // Bloecke dazwischen. 0 = verdeckt, sonst die Farbe durch Buntglas.
@@ -80,7 +87,9 @@ vec3 rtTrace(vec3 a, vec3 b) {
     vec3 d = b - a;
     float len = length(d);
     if (len < 0.001) return vec3(1.0);
+#ifdef RT_PLAYER
     if (rtPlayer(a, b)) return vec3(0.0);
+#endif
     vec3 dir = d / len;
 
     ivec3 v = ivec3(floor(a));
@@ -93,9 +102,11 @@ vec3 rtTrace(vec3 a, vec3 b) {
     // im Startblock zaehlt nur eine eigene Form (obere auf unterer Treppenstufe)
     if (all(greaterThanEqual(v, ivec3(0))) && all(lessThan(v, VOXEL_DIM))) {
         uint first = texelFetch(voxelSampler, v, 0).r;
-        if ((first & VOX_SHAPE) != 0u
-            && rtShape(v, first, a, dir, inv, 0.0, min(min(side.x, min(side.y, side.z)), len)))
-            return vec3(0.0);
+        if ((first & VOX_SHAPE) != 0u && v != target
+            && rtShape(v, first, a, dir, inv, 0.0, min(min(side.x, min(side.y, side.z)), len))) {
+            if ((first & VOX_POROUS) == 0u) return vec3(0.0);
+            tint *= RT_LEAF_PASS;
+        }
     }
     for (int i = 0; i < 48; i++) {
         float t;
@@ -105,11 +116,12 @@ vec3 rtTrace(vec3 a, vec3 b) {
         if (t >= len || v == target) break;
         if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, VOXEL_DIM))) break;
         uint code = texelFetch(voxelSampler, v, 0).r;
-        if ((code & VOX_SHAPE) != 0u) {
-            if (rtShape(v, code, a, dir, inv, t, min(min(side.x, min(side.y, side.z)), len)))
-                return vec3(0.0);
-        } else if ((code & VOX_FULL) != 0u) {
-            return vec3(0.0);
+        bool blocked = (code & VOX_SHAPE) != 0u
+                     ? rtShape(v, code, a, dir, inv, t, min(min(side.x, min(side.y, side.z)), len))
+                     : (code & VOX_FULL) != 0u;
+        if (blocked) {
+            if ((code & VOX_POROUS) == 0u) return vec3(0.0);
+            tint *= RT_LEAF_PASS;
         }
         int glass = int((code >> 16) & 31u);
         if (glass > 0) tint *= glassTint(glass - 1);

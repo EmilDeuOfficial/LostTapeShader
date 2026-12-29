@@ -26,6 +26,8 @@ varying vec3 worldNormal;
 
 #include "/lib/room.glsl"
 
+varying vec3 vPlayer;
+
 void main() {
     vec4 color = texture2D(texture, texcoord) * glcolor;
     if (color.a < 0.1) discard;
@@ -84,12 +86,12 @@ void main() {
     gl_FragData[1] = vec4(lmcoord, 0.0, 1.0);
     gl_FragData[2] = vec4(albedo, 1.0);
     gl_FragData[3] = surface;
-    gl_FragData[4] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
+    gl_FragData[4] = vec4(gl_FragCoord.z, vPlayer); // Tiefe ohne Partikel und Position
 #else
 /* DRAWBUFFERS:0147 */
     gl_FragData[0] = color;
     gl_FragData[1] = vec4(lmcoord, 0.0, 1.0);
     gl_FragData[2] = surface;
-    gl_FragData[3] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
+    gl_FragData[3] = vec4(gl_FragCoord.z, vPlayer); // Tiefe ohne Partikel und Position
 #endif
 }

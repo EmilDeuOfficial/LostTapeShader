@@ -2,7 +2,7 @@
 
 An analog-horror shaderpack for Iris and Oculus. Dense breathing fog swallows the horizon, real shadow-mapped shadows crawl across the terrain, and volumetric light shafts cut through the haze, all wrapped in VHS grain, dithering and PSX-era vertex wobble.
 
-Version 1.6 adds raytraced block light with real shadows. It needs a GPU with OpenGL 4.3 (so it does not run on macOS) and clearly more power than earlier versions. Turn off `Colored Light with Shadows` to save performance, or stay on version 1.5 for weak GPUs.
+Since version 1.6 the pack has raytraced block light with real shadows. It needs a GPU with OpenGL 4.3 (so it does not run on macOS) and clearly more power than earlier versions. Turn off `Colored Light with Shadows` to save performance, or stay on version 1.5 for weak GPUs.
 
 <p align="center">
   <a href="https://ko-fi.com/emildeu"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=6" alt="Support me on Ko-fi" height="60"></a>
@@ -14,13 +14,15 @@ Version 1.6 adds raytraced block light with real shadows. It needs a GPU with Op
 - **Real shadows**: distortion-mapped shadow maps including entities, with adjustable strength, softness (hard, PCF soft, very soft), resolution, distance and sun path tilt
 - **Raytraced shadows** (Iris only): torches, lanterns, lava and other light blocks cast real soft shadows with colored light. Slabs, stairs, fences, doors and modded blocks cast shadows in their own shape
 - **Volumetric light shafts**: god rays marched through the shadow map. Fog darkens inside shadow columns, so bright streaks run along shadow edges
+- **Lamp light shafts**: torches and lanterns throw soft beams into the air, cut by gratings, doors and leaves in front of them
+- **New skies**: blocky drifting clouds, stars and a warm dusk in the Overworld; a foggy End sky with a watching ender eye and a black abyss below the islands. Both can be switched off
 - **Contact shadows (SSAO)**: objects cast soft screen-space shadows in corners and around block light, so torches produce visible shading
 - **Smart torch light**: block light is exempt from the darkness curve and protects lit areas from shadow darkening, while caves stay pitch black
 - **Moonlight**: adjustable cool night ambient that only affects sky-exposed surfaces
 - **PSX retro mode**: vertex snapping (terrain only or including mobs), pixelation, Bayer dithering with reduced color depth
 - **Analog overlay**: film grain, vignette, chromatic aberration, scanlines, analog flicker, VHS wobble
 - **Sun and moon toggles**: remove them from the sky entirely while the light shafts keep falling
-- **13 hand-tuned presets**: every preset sets all options, so one click gives you a consistent look
+- **15 hand-tuned presets**: every preset sets all options, so one click gives you a consistent look
 
 ## Screenshots
 
@@ -62,15 +64,18 @@ Version 1.6 adds raytraced block light with real shadows. It needs a GPU with Op
 | **Sunless** | No sun, no moon, yet the light still falls |
 | **Retro Arcade** | Y2K retro without the horror: full colors, pixels, barely any fog |
 | **Faint Signal** | Subtle variant for normal play with a light touch of dread |
+| **Performance** | The Lost Tape look without the expensive extras, for more FPS |
+| **Classic Horror** | The old look: vanilla block light, no ray tracing, reflections or new skies |
 
 ## Settings
 
-All options are adjustable in game under Shader Pack Settings, grouped into six screens. English and German localization are included.
+All options are adjustable in game under Shader Pack Settings, grouped into seven screens. English and German localization are included.
 
 | Screen | Options |
 |---|---|
-| Ray Tracing & Reflections | Colored light with shadows on/off, block light strength, shadow softness, light color intensity, reflections on/off and strength |
-| Atmosphere & Fog | Fog density, fog start distance, sky fog, breathing fog, darkness, night brightness (moonlight), torch brightness, sky gloom, sun/moon toggles, size and brightness, dark room strength, water opacity |
+| Ray Tracing & Reflections | Colored light with shadows on/off, block light strength, shadow softness, light color intensity, player torch shadow, lamp light shafts and strength, reflections on/off and strength |
+| The End | New End sky and mood, ender eye, drifting sparks and ground mist |
+| Atmosphere & Fog | Fog density, fog start distance, sky fog, breathing fog, darkness, night brightness (moonlight), torch brightness, sky gloom, sun/moon toggles, size and brightness, dark room strength, water opacity, new Overworld sky |
 | Shadows & Light Shafts | Shadows on/off, strength, softness, anti-flicker bias, resolution, distance, sun path tilt, light shafts, shaft strength, shadow streak contrast, quality, contact shadows (SSAO) and strength |
 | Retro / PSX | Vertex snap, snap resolution, snap on mobs, pixelation, pixel size, dithering, color depth |
 | Color Grade | Saturation, tint color (sepia, sickly green, cold blue), tint strength, contrast, faded blacks |

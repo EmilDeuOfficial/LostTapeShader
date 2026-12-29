@@ -13,7 +13,11 @@ varying vec2 lmcoord;
 varying vec4 glcolor;
 varying float viewDist;
 
+uniform mat4 gbufferModelViewInverse;
+varying vec3 vPlayer; // Position relativ zur Kamera
+
 void main() {
+    vPlayer = (gbufferModelViewInverse * (gl_ModelViewMatrix * gl_Vertex)).xyz;
     texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
     lmcoord  = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
     glcolor  = gl_Color;

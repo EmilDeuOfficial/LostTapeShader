@@ -32,7 +32,10 @@ void main() {
     vColor = gl_Color;
     vMid = at_midBlock.xyz;
     vEmit = at_midBlock.w;
-    vPos = playerPos + fract(cameraPosition);
+    // auf 1/64 Block runden (Modelle liegen auf 1/16): die Kamera-Matrizen
+    // verschieben jeden Punkt pro Bild um winzige Betraege, und die Formen
+    // schraeger Teile kippten sonst beim Laufen - die Schatten wackelten
+    vPos = floor((playerPos + fract(cameraPosition)) * 64.0 + 0.5) / 64.0;
     vCenter = vPos + at_midBlock.xyz / 64.0;
     vNormal = mat3(shadowModelViewInverse) * normalize(gl_NormalMatrix * gl_Normal);
     vId = mc_Entity.x;

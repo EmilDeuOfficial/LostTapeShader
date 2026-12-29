@@ -15,13 +15,13 @@
 
 #define LIGHT_SHAFTS // volumetrische Licht-/Schattenstreifen im Nebel
 #define VL_STRENGTH 0.60 // [0.00 0.20 0.40 0.60 0.80 1.00 1.30 1.60]
-#define VL_SAMPLES 16 // [8 12 16 24 32]
+#define VL_SAMPLES 8 // [8 12 16 24 32]
 
 #define SUN_MOON_SIZE 0.50 // [0.25 0.35 0.50 0.65 0.80 1.00]
 
 #include "/lib/rt_config.glsl"
 
-const float shadowDistance = 120.0; // [64.0 96.0 120.0 160.0 200.0 256.0]
+const float shadowDistance = 96.0; // [64.0 96.0 120.0 160.0 200.0 256.0]
 
 uniform sampler2D colortex0;
 uniform sampler2D colortex3;
@@ -128,6 +128,7 @@ void main() {
         if (isEyeInWater == 1) lightCol *= vec3(0.45, 0.80, 0.75);
 
         float media = 1.0 - exp(-rayLen * density * 2.5);
+
 
         // helle Strahlen in beleuchteten Nebelsaeulen — ueber ALLEM
         color.rgb += lightCol * (vis * phase * media * VL_STRENGTH) * rainW;

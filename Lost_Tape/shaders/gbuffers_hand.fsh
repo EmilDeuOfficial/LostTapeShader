@@ -23,6 +23,8 @@ varying float viewDist;
 
 #include "/lib/room.glsl"
 
+varying vec3 vPlayer;
+
 void main() {
     vec4 color = texture2D(texture, texcoord) * glcolor;
     if (color.a < 0.1) discard;
@@ -71,5 +73,5 @@ void main() {
     // Gelaendes dahinter schmieren (falsche Schatten-/SSAO-Staerke dort) —
     // Alpha 0 laesst colortex1 beim Blending unangetastet
     gl_FragData[1] = vec4(lmcoord, 0.0, step(0.9, color.a));
-    gl_FragData[2] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
+    gl_FragData[2] = vec4(gl_FragCoord.z, vPlayer); // Tiefe ohne Partikel und Position
 }

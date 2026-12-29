@@ -13,6 +13,7 @@ uniform sampler2D colortex3;
 uniform sampler2D colortex4;
 uniform sampler2D colortex5;
 uniform sampler2D colortex6;
+uniform sampler2D colortex8;
 uniform sampler2D colortex7;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelView;
@@ -71,6 +72,19 @@ void main() {
         color.rgb += (albedo.rgb * light + spec) * center.a;
         vivid = COLOR_VIVID * clamp(dot(light, vec3(0.333)) * 3.0, 0.0, 1.0) * min(center.a, 1.0);
     }
+
+#ifdef RT_RAYS
+    // die Lichtstrahlen ueber 4x4 Pixel mitteln, erst dann sind sie ruhig
+    vec2 step_ = vec2(1.0 / viewWidth, 1.0 / viewHeight);
+    vec3 rays = vec3(0.0);
+    for (int x = -2; x <= 1; x++)
+    for (int y = -2; y <= 1; y++)
+        rays += texture2D(colortex8, texcoord + vec2(float(x), float(y)) * step_).rgb;
+    rays /= 16.0;
+    rays = 0.36 * (1.0 - exp(-rays / 0.36)); // weiche Obergrenze
+    color.rgb += rays * (1.0 - color.rgb * 0.6);
+    vivid = max(vivid, COLOR_VIVID * clamp(dot(rays, vec3(2.0)), 0.0, 1.0));
+#endif
 
 /* DRAWBUFFERS:03 */
     gl_FragData[0] = color;

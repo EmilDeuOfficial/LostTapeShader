@@ -64,6 +64,11 @@ void main() {
     ivec3 hi = clamp(ivec3(floor((center + level) / float(CELL_SIZE))), ivec3(0), CELL_DIM - 1);
     uint packed_ = uint(p.x) | (uint(p.y) << 8) | (uint(p.z) << 16) | (uint(type) << 24);
 
+    if (distance(center, vec3(VOXEL_DIM / 2)) < 40.0) {
+        uint k = atomicAdd(cells[NEAR_CELL].count, 1u);
+        if (k < uint(CELL_CAP)) cells[NEAR_CELL].light[k] = packed_;
+    }
+
     for (int x = lo.x; x <= hi.x; x++)
     for (int y = lo.y; y <= hi.y; y++)
     for (int z = lo.z; z <= hi.z; z++) {

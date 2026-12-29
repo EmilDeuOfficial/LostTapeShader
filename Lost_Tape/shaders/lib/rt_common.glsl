@@ -6,6 +6,8 @@
 const ivec3 CELL_DIM  = ivec3(16, 8, 16);
 const int CELL_SIZE = 8;
 const int CELL_CAP = 96;
+// eine Zelle mehr: alle Lichter in der Naehe, fuer die Lichtstrahlen
+const int NEAR_CELL = 2048;
 
 struct LightCell {
     uint count;

@@ -24,6 +24,9 @@ out vec4 glcolor;
 #ifdef RT_ACTIVE
 uniform sampler2D gtexture;
 uniform int renderStage;
+uniform vec3 cameraPosition;
+uniform vec3 eyePosition;
+uniform int entityId;
 
 layout(r32ui) uniform uimage3D voxelImg;
 layout(r32ui) uniform uimage3D shapeImg;
@@ -66,54 +69,129 @@ void storeLamp(ivec3 p) {
     imageAtomicMax(lampImg, p, (level << 24) | (c.r << 16) | (c.g << 8) | c.b);
 }
 
-// schraege Flaechen (gedrehte Modellteile): Punkte auf dem Dreieck abtasten
+// ein Abtastpunkt etwa alle 1,5 Pixel, mehr bringt bei 2-Pixel-Zellen nichts
+int sampleSteps(vec3 a, vec3 b, vec3 c) {
+    float edge = max(length(b - a), max(length(c - a), length(c - b)));
+    return clamp(int(ceil(edge * 10.0)), 2, 10);
+}
+
+// schraege Flaechen (Ketten, Tropfstein, Haengemoos, Amethyst, Pflanzen):
+// Punkte auf dem Dreieck abtasten, die Textur schneidet die Loecher aus
 void slanted(ivec3 p, vec3 a, vec3 b, vec3 c, vec3 n) {
+    if (!inShapeRange(p)) return;
     bool hit = false;
-    for (int i = 0; i <= 8; i++)
-    for (int j = 0; j <= 8 - i; j++) {
-        float s = float(i) / 8.0, t = float(j) / 8.0;
+    ivec3 lastCell = ivec3(-1);
+    int steps = sampleSteps(a, b, c);
+    for (int i = 0; i <= steps; i++)
+    for (int j = 0; j <= steps - i; j++) {
+        float s = float(i) / float(steps), t = float(j) / float(steps);
         if (!solidTexel(uvAt(s * 0.98 + 0.005, t * 0.98 + 0.005))) continue;
-        vec3 q = a + (b - a) * s + (c - a) * t - n / 16.0;
+        vec3 q = a + (b - a) * s + (c - a) * t - n / 32.0;
         if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) continue;
-        setCell(p * 8 + clamp(ivec3(floor(q * 8.0)), ivec3(0), ivec3(7)));
+        ivec3 cell = (p - SHAPE_MIN) * 8 + clamp(ivec3(floor(q * 8.0)), ivec3(0), ivec3(7));
+        // gleiche Zelle nicht zweimal schreiben: viele Schreiber auf einer
+        // Stelle bremsen die Grafikkarte stark
+        if (cell != lastCell) setCell(cell);
+        lastCell = cell;
         hit = true;
     }
     if (hit) imageAtomicOr(voxelImg, p, VOX_SHAPE);
 }
 
-void voxelize() {
-    // Mobs haben kein at_midBlock. Block-Entities (Truhen, Schilder) auch
-    // nicht, die gehoeren aber zur Welt
-    bool terrain = dot(vMid[0], vMid[0]) + dot(vMid[1], vMid[1]) + dot(vMid[2], vMid[2]) > 0.5;
-    bool blockEntity = !terrain && renderStage == MC_RENDER_STAGE_BLOCK_ENTITIES;
-    if (!terrain && !blockEntity) return;
+#include "/lib/rt_player.glsl"
 
-    int id = terrain ? int(floor(vId[0] + 0.5)) : 0;
+// liegt das Dreieck auf der eigenen Spielfigur? In Replays schwebt die Kamera
+// frei: dort zaehlt jeder Spieler in ihrer Naehe
+bool ownBody() {
+    if (entityId == 20000 && distance(vPos[0], fract(cameraPosition)) < 16.0) return true;
+    vec3 me = eyePosition - floor(cameraPosition);
+    for (int i = 0; i < 3; i++) {
+        vec3 d = vPos[i] - me;
+        // weit genug fuer schwingende Arme: sonst flackert beim Laufen ein Schatten
+        if (length(d.xz) > 1.3 || d.y > 0.9 || d.y < -2.3) return false;
+    }
+    return true;
+}
+
+// Mobs, Ruestungsstaender, Glocken, Truhen: sie liegen nicht im Blockraster,
+// jeder Abtastpunkt sucht sich seinen Block selbst
+void dynamicShape() {
+    if (renderStage == MC_RENDER_STAGE_PARTICLES || renderStage == MC_RENDER_STAGE_RAIN_SNOW) return;
+    if (ownBody()) {
+#ifdef RT_PLAYER
+        // die eigene Figur wird nicht gerastert: ihre Dreiecke werfen den
+        // Schatten selbst, in voller Aufloesung und mit Beinbewegung
+        uint at = atomicAdd(playerLive, 1u);
+        if (at < uint(PLAYER_TRIS))
+            for (int k = 0; k < 3; k++)
+                liveVerts[at * 3u + uint(k)] = vec4(vPos[k] + vec3(VOXEL_DIM / 2), 1.0);
+#endif
+        return;
+    }
+    vec3 n = normalize(vNormal[0]);
+    ivec3 last = ivec3(-1), lastCell = ivec3(-1);
+    int steps = sampleSteps(vPos[0], vPos[1], vPos[2]);
+    for (int i = 0; i <= steps; i++)
+    for (int j = 0; j <= steps - i; j++) {
+        float s = float(i) / float(steps), t = float(j) / float(steps);
+        if (!solidTexel(uvAt(s * 0.98 + 0.005, t * 0.98 + 0.005))) continue;
+        vec3 q = vPos[0] + (vPos[1] - vPos[0]) * s + (vPos[2] - vPos[0]) * t - n / 32.0;
+        ivec3 p = ivec3(floor(q)) + VOXEL_DIM / 2;
+        if (!inShapeRange(p)) continue;
+        ivec3 cell = (p - SHAPE_MIN) * 8 + clamp(ivec3(floor(fract(q) * 8.0)), ivec3(0), ivec3(7));
+        if (cell != lastCell) setCell(cell);
+        lastCell = cell;
+        if (p != last) imageAtomicOr(voxelImg, p, VOX_SHAPE);
+        last = p;
+    }
+}
+
+void voxelize() {
+    // nur Bloecke haben at_midBlock
+    bool terrain = dot(vMid[0], vMid[0]) + dot(vMid[1], vMid[1]) + dot(vMid[2], vMid[2]) > 0.5;
+    if (!terrain) {
+        dynamicShape();
+        return;
+    }
+
+    int id = int(floor(vId[0] + 0.5));
     if (id == 10008 || id == 10200) return; // Wasser und klares Glas
+    if (id == 10401) return;   // Gras und Blumen: kein Schatten
+    bool porous = id == 10400; // Laub und Haengepflanzen
 
     vec3 n = normalize(vNormal[0]);
-    vec3 ref = terrain ? vCenter[0] : (vPos[0] + vPos[1] + vPos[2]) / 3.0 - n / 32.0;
-    ivec3 block = ivec3(floor(ref));
+    ivec3 block = ivec3(floor(vCenter[0]));
     ivec3 p = block + VOXEL_DIM / 2;
     if (any(lessThan(p, ivec3(0))) || any(greaterThanEqual(p, VOXEL_DIM))) return;
 
-    // ---- Lichtquellen und Buntglas: nur der Code, keine Form ----
+    // ---- Lichtquellen und Buntglas ----
     int type = 0;
+    bool bare = false; // nur der Code, keine Form
     if (id > 10100 && id <= 10116) type = id - 10100;
+    else if (id == 10117) { type = 1; bare = true; } // Feuer
+    else if (id == 10118) { type = 2; bare = true; } // Seelenfeuer
     else if (id == 10009) type = 8; // Portal
 #ifdef IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE
     // leuchtender Block ohne Eintrag in block.properties (Mods)
-    else if (terrain && vEmit[0] > 3.5) {
+    else if (vEmit[0] > 3.5) {
         type = LAMP_TYPE;
         storeLamp(p);
     }
 #endif
     if (type > 0) {
         imageAtomicOr(voxelImg, p, uint(type) << 8);
-        return;
+        // Glowstone, Lava und Portale vertreten sich gegenseitig und duerfen
+        // sich nicht verdecken. Alle anderen Lampen werfen selbst Schatten
+        if (bare || type == 4 || type == 7 || type == 8) return;
     }
     if (id > 10200 && id <= 10216) {
         imageAtomicOr(voxelImg, p, uint(id - 10200) << 16);
+        return;
+    }
+
+    // Laub und Haengepflanzen: kein Abtasten, ein Bit reicht (sehr viele davon)
+    if (porous) {
+        if ((gl_PrimitiveIDIn & 1) == 0) imageAtomicOr(voxelImg, p, VOX_POROUS | VOX_FULL);
         return;
     }
 
@@ -124,8 +202,6 @@ void voxelize() {
     vec3 an = abs(n);
     int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : an.z > 0.99 ? 2 : -1;
     if (axis < 0) {
-        // gekreuzte Pflanzen werfen keinen Schatten
-        if (an.y < 0.05 && abs(an.x - an.z) < 0.05) return;
         slanted(p, a, b, c, n);
         return;
     }
@@ -154,9 +230,9 @@ void voxelize() {
     bool onEdge = outPos ? plane > 0.99 : plane < 0.01;
     if (onEdge && lo[u] < 0.01 && lo[v] < 0.01 && hi[u] > 0.99 && hi[v] > 0.99) {
         bool opaque = true;
-        for (int i = 0; i < 4 && opaque; i++)
-        for (int j = 0; j < 4 && opaque; j++) {
-            vec2 w = toBary * (vec2(float(i), float(j)) * 0.25 + 0.125 - a2);
+        for (int i = 0; i < 8 && opaque; i++)
+        for (int j = 0; j < 8 && opaque; j++) {
+            vec2 w = toBary * (vec2(float(i), float(j)) * 0.125 + 0.0625 - a2);
             opaque = solidTexel(uvAt(w.x, w.y));
         }
         if (opaque) {
@@ -165,7 +241,8 @@ void voxelize() {
         }
     }
 
-    // Teilflaeche: die Teilwuerfel direkt hinter ihr setzen
+    // Teilflaeche: die Teilwuerfel direkt hinter ihr setzen (nur in der Naehe)
+    if (!inShapeRange(p)) return;
     int layer = int(floor(plane * 8.0 + (outPos ? -0.75 : 0.75)));
     layer = clamp(layer, 0, 7);
     ivec2 from = ivec2(floor(lo2 * 8.0 + 0.5));
@@ -175,14 +252,19 @@ void voxelize() {
     if (to.y < from.y) { from.y = mid.y; to.y = mid.y; }
 
     bool hit = false;
-    ivec3 base = p * 8;
+    ivec3 base = (p - SHAPE_MIN) * 8;
     for (int j = from.y; j <= to.y; j++) {
         uint row = 0u;
         for (int i = from.x; i <= to.x; i++) {
-            vec2 q = clamp((vec2(float(i), float(j)) + 0.5) / 8.0,
-                           lo2 + 0.01, max(vec2(hi[u], hi[v]) - 0.01, lo2 + 0.01));
-            vec2 w = toBary * (q - a2);
-            if (!solidTexel(uvAt(w.x, w.y))) continue;
+            // 2x2 Texel je Teilwuerfel, die Haelfte muss undurchsichtig sein
+            int solid = 0;
+            for (int k = 0; k < 4; k++) {
+                vec2 q = (vec2(float(i), float(j)) + vec2(float(k & 1), float(k >> 1)) * 0.5 + 0.25) / 8.0;
+                q = clamp(q, lo2 + 0.01, max(vec2(hi[u], hi[v]) - 0.01, lo2 + 0.01));
+                vec2 w = toBary * (q - a2);
+                if (solidTexel(uvAt(w.x, w.y))) solid++;
+            }
+            if (solid < 2) continue;
             hit = true;
             ivec3 cell = ivec3(0);
             cell[axis] = layer;

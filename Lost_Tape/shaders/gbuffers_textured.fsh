@@ -23,6 +23,8 @@ varying float viewDist;
 // Schicht-Nebel: dieselbe Formel wie der Hintergrund-Nebel in deferred —
 // jede transluzente Schicht benebelt sich beim Zeichnen an ihrer EIGENEN
 // Distanz (Vanilla-Modell). deferred hat den Hintergrund bereits benebelt.
+#include "/lib/end_config.glsl"
+
 vec3 layerFog(vec3 col, float distV) {
     vec3 fc = fogColor;
     float flum = dot(fc, vec3(0.299, 0.587, 0.114));
@@ -36,7 +38,11 @@ vec3 layerFog(vec3 col, float distV) {
     bool isEnd    = fogColor.r < 0.20 && fogColor.b < 0.30
                  && fogColor.r - fogColor.g > 0.01 && fogColor.b - fogColor.g > 0.01;
     if (isNether) density *= 1.4;
+#ifdef END_SKY
+    if (isEnd) fc = END_HAZE;
+#else
     if (isEnd) fc = max(fc, vec3(0.16, 0.15, 0.21));
+#endif
 #ifdef FOG_BREATHING
     density *= 1.0 + 0.12 * sin(frameTimeCounter * 0.13);
 #endif

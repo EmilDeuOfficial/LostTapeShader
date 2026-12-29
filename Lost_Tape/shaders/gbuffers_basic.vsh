@@ -4,7 +4,11 @@
 
 varying vec4 glcolor;
 
+uniform mat4 gbufferModelViewInverse;
+varying vec3 vPlayer; // Position relativ zur Kamera
+
 void main() {
+    vPlayer = (gbufferModelViewInverse * (gl_ModelViewMatrix * gl_Vertex)).xyz;
     glcolor = gl_Color;
     gl_Position = ftransform();
 }

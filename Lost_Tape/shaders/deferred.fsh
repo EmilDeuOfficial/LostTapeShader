@@ -19,7 +19,7 @@
 #define SSAO // Kontaktschatten: Objekte werfen weiche Schatten in Ecken & um Blocklicht
 #define SSAO_STRENGTH 0.50 // [0.25 0.50 0.75 1.00]
 #define LIGHT_SHAFTS // volumetrische Licht-/Schattenstreifen im Nebel
-#define VL_SAMPLES 16 // [8 12 16 24 32]
+#define VL_SAMPLES 8 // [8 12 16 24 32]
 #define VL_DARKEN 0.35 // [0.00 0.20 0.35 0.50 0.70]
 
 #include "/lib/rt_config.glsl"
@@ -29,11 +29,14 @@ const float voxelDistance = 64.0;
 const int colortex4Format = RGBA16;
 const int colortex5Format = RGBA16F;
 const int colortex6Format = RGBA16F;
-const int colortex7Format = R32F;
-const vec4 colortex7ClearColor = vec4(1.0, 1.0, 1.0, 1.0);
+const int colortex7Format = RGBA32F;
+const int colortex8Format = RGBA16F;
+const vec4 colortex7ClearColor = vec4(1.0, 0.0, 0.0, 0.0);
 */
-const int shadowMapResolution = 2048; // [1024 2048 3072 4096]
-const float shadowDistance = 120.0; // [64.0 96.0 120.0 160.0 200.0 256.0]
+const int shadowMapResolution = 1024; // [1024 2048 3072 4096]
+const float shadowDistance = 96.0; // [64.0 96.0 120.0 160.0 200.0 256.0]
+// ohne diese Zeile zeichnet der Schatten-Durchlauf die ganze Sichtweite
+const float shadowDistanceRenderMul = 1.0;
 const float sunPathRotation = -30.0; // [-40.0 -30.0 -20.0 -10.0 0.0 10.0 20.0 30.0 40.0]
 
 uniform sampler2D colortex0;
@@ -46,11 +49,13 @@ uniform sampler2D depthtex0;
 uniform sampler2D depthtex2;
 uniform sampler2D shadowtex1;
 uniform mat4 gbufferProjection;
+uniform mat4 gbufferModelView;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
 uniform mat4 shadowModelView;
 uniform mat4 shadowProjection;
 uniform vec3 shadowLightPosition;
+uniform vec3 sunPosition;
 uniform vec3 fogColor;
 uniform float viewWidth;
 uniform float viewHeight;
@@ -61,11 +66,15 @@ uniform float blindness;
 uniform float sunAngle;
 uniform int isEyeInWater;
 uniform float nightVision;
+uniform int biome_category;
 uniform ivec2 eyeBrightnessSmooth;
 
 varying vec2 texcoord;
 
 #include "/lib/room.glsl"
+#include "/lib/end_config.glsl"
+#include "/lib/end.glsl"
+#include "/lib/sky.glsl"
 
 float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
@@ -117,6 +126,9 @@ vec3 normalAt(vec2 uv, vec3 c) {
 }
 
 #include "/lib/particle.glsl"
+#if defined RT_ACTIVE && defined RT_RAYS
+#include "/lib/rt_rays.glsl"
+#endif
 
 void main() {
     vec4 color = texture2D(colortex0, texcoord);
@@ -136,6 +148,9 @@ void main() {
     vec3 viewPos = viewPos4.xyz / viewPos4.w;
     float dist = length(viewPos);
     vec3 playerPos = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz;
+    // exakte Position aus den gbuffers: aus der Tiefe zurueckgerechnet lag sie
+    // beim Laufen (Kamera-Wippen) leicht daneben, die Schatten wackelten
+    if (depth < 1.0 && !isHand) playerPos = texture2D(colortex7, texcoord).gba;
 
     // Dimension zur LAUFZEIT an der Nebelfarbe erkennen — world-Ordner
     // funktionieren auf manchen Loadern nicht zuverlaessig.
@@ -144,6 +159,9 @@ void main() {
     bool isNether = fogColor.r > 0.10 && fogColor.g < 0.12 && fogColor.r > fogColor.b * 1.8;
     bool isEnd    = fogColor.r < 0.20 && fogColor.b < 0.30
                  && fogColor.r - fogColor.g > 0.01 && fogColor.b - fogColor.g > 0.01;
+#ifdef CAT_THE_END
+    isEnd = isEnd || biome_category == CAT_THE_END;
+#endif
 
     // Das End hat kein Himmelslicht — Grundhelligkeit einfach linear
     // anheben, damit Inseln und Tuerme nicht im Schwarz verschwinden.
@@ -220,7 +238,7 @@ void main() {
             }
 
             // Schatten zur Distanzgrenze hin ausblenden
-            float fade = smoothstep(shadowDistance * 0.70, shadowDistance * 0.95, dist);
+            float fade = smoothstep(shadowDistance * 0.60, shadowDistance * 0.98, dist);
             sh = mix(sh, 1.0, fade);
             color.rgb *= mix(1.0 - shStr, 1.0, sh);
         }
@@ -239,11 +257,11 @@ void main() {
         // halb so gross wie das ganze Bild (verstreute Falsch-Schatten)
         float radY = min(0.35 * gbufferProjection[1][1] * 0.5 / max(dist, 0.5), 0.18);
         vec2 uvRad = vec2(radY * viewHeight / viewWidth, radY);
-        float ang = bayer8(gl_FragCoord.xy) * 6.2831853;
         float ao = 0.0;
-        for (int i = 0; i < 8; i++) {
-            float a = ang + float(i) * 0.785398;
-            float r = 0.3 + 0.7 * float(i) / 7.0;
+        // festes Muster: ein pro Pixel gedrehtes hat beim Laufen geflimmert
+        for (int i = 0; i < 10; i++) {
+            float a = float(i) * 2.39996;
+            float r = 0.25 + 0.75 * sqrt((float(i) + 0.5) / 10.0);
             vec2 suv = texcoord + vec2(cos(a), sin(a)) * uvRad * r;
             // ausserhalb des Bildes gibt es keine echte Tiefe
             if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
@@ -258,7 +276,7 @@ void main() {
             ao += clamp(dot(nrm, diffV / max(dl, 0.0001)) - 0.25, 0.0, 1.0)
                 * clamp(1.0 - dl / 0.7, 0.0, 1.0);
         }
-        ao /= 8.0;
+        ao /= 10.0;
 
         float aoStr = SSAO_STRENGTH * (0.6 + 0.6 * smoothstep(0.2, 0.8, torchAO));
         float distFade = 1.0 - smoothstep(32.0, 48.0, dist);
@@ -287,7 +305,7 @@ void main() {
             float blockL = clamp((lm.x - 0.03125) / 0.9375, 0.0, 1.0);
             vec3 viewDir = normalize(playerPos - gbufferModelViewInverse[3].xyz);
             vec3 p = playerPos + fract(cameraPosition) + vec3(VOXEL_DIM / 2)
-                   + n * (0.02 + dist * 0.0015);
+                   + n * (0.02 + dist * 0.0004);
 
             int slot = int(bayer4(gl_FragCoord.xy) * 16.0 + 0.5);
             vec3 spec;
@@ -301,6 +319,28 @@ void main() {
 #endif
             rtFactor = aoMul * damp;
         }
+    }
+#endif
+
+    // ============ Stimmung im End ============
+#ifdef END_SKY
+    if (isEnd && depth < 1.0 && !particle && !isHand) {
+        // kaltes Violett, dazu fahles Licht von schraeg oben
+        vec3 nTex = texture2D(colortex4, texcoord).xyz;
+        float facing = dot(nTex, nTex) > 0.01
+                     ? max(dot(normalize(nTex * 2.0 - 1.0), normalize(END_LIGHT_DIR)), 0.0) : 0.0;
+        float breathe = 1.0 + 0.06 * sin(frameTimeCounter * 0.7);
+        color.rgb *= vec3(0.95, 0.92, 1.02) + vec3(0.10, 0.06, 0.16) * facing * breathe;
+    }
+#endif
+#ifdef END_AURA
+    if (isEnd && depth < 1.0 && !particle && !isHand) {
+        // Schwaden, die tief ueber den Inseln und in der Leere haengen
+        vec3 world = playerPos + mod(cameraPosition, vec3(4096.0));
+        float low = exp(-max(world.y - 58.0, 0.0) * 0.22);
+        float wisp = endNoise(world * 0.09 + vec3(frameTimeCounter * 0.12, 0.0, frameTimeCounter * 0.07));
+        float mist = low * smoothstep(6.0, 34.0, dist) * smoothstep(0.30, 0.75, wisp);
+        color.rgb = mix(color.rgb, endHaze(normalize(playerPos - gbufferModelViewInverse[3].xyz), frameTimeCounter, 0.20) * 1.2, mist * 0.45);
     }
 #endif
 
@@ -318,7 +358,11 @@ void main() {
     if (isNether) density *= 1.4;
     // End: der Nebel darf nie schwarz sein — fahler violett-grauer Dunst
     // als Untergrenze, sonst schluckt die Nebelwand die Ferne komplett
+#ifdef END_SKY
+    if (isEnd) fogC = endHaze(normalize(playerPos - gbufferModelViewInverse[3].xyz), frameTimeCounter, 0.20);
+#else
     if (isEnd) fogC = max(fogC, vec3(0.16, 0.15, 0.21));
+#endif
 #ifdef FOG_BREATHING
     density *= 1.0 + 0.12 * sin(frameTimeCounter * 0.13);
 #endif
@@ -432,14 +476,47 @@ void main() {
     if (particle) fog = 0.0;
     color.rgb = mix(color.rgb, fogC, fog);
 
+    vec3 viewRay = normalize(playerPos - gbufferModelViewInverse[3].xyz);
+#ifdef END_SKY
+    if (isEnd && depth >= 1.0 && !particle && isEyeInWater == 0) {
+        color.rgb = endSky(viewRay, frameTimeCounter);
+        fog = 0.0;
+        vivid = 0.0;
+    }
+#endif
+#ifdef OW_SKY
+    if (!isNether && !isEnd && depth >= 1.0 && !particle && isEyeInWater == 0) {
+        vec3 sunDir = normalize(mat3(gbufferModelViewInverse) * sunPosition);
+        color.rgb = overworldSky(color.rgb, viewRay, sunDir, sin(sunAngle * 6.2831853),
+                                 rainStrength, frameTimeCounter);
+    }
+#endif
+#ifdef END_AURA
+    if (isEnd && !particle && !isHand) {
+        float reach = depth >= 1.0 ? 64.0 : dist;
+        color.rgb += endMotes(mod(cameraPosition, vec3(4096.0)), viewRay, reach, frameTimeCounter);
+    }
+#endif
+
 #ifdef RT_ACTIVE
-/* DRAWBUFFERS:0356 */
     gl_FragData[0] = color;
     // Alpha: wie viel farbiges Licht hier liegt (final entsaettigt dort weniger)
     gl_FragData[1] = vec4(albedo.rgb, vivid * (1.0 - fog));
     // der Nebel liegt schon auf color: das Licht wird entsprechend gedaempft
     gl_FragData[2] = vec4(rtLight, rtFactor * (1.0 - fog));
     gl_FragData[3] = vec4(rtSpec, 1.0);
+#ifdef RT_RAYS
+    // Lichtstrahlen in der Luft vor der Flaeche (bei Partikeln bis zu ihnen)
+    vec3 scatter = vec3(0.0);
+    if (!isHand) {
+        scatter = rtRays(texcoord, fract(cameraPosition) + vec3(VOXEL_DIM / 2),
+                         bayer4(gl_FragCoord.xy)) * RT_RAYS_STRENGTH;
+    }
+/* DRAWBUFFERS:03568 */
+    gl_FragData[4] = vec4(scatter, 1.0);
+#else
+/* DRAWBUFFERS:0356 */
+#endif
 #else
 /* DRAWBUFFERS:0 */
     gl_FragData[0] = color;

@@ -9,11 +9,13 @@ uniform sampler2D texture;
 varying vec2 texcoord;
 varying vec4 glcolor;
 
+varying vec3 vPlayer;
+
 void main() {
     vec4 color = texture2D(texture, texcoord) * glcolor;
     if (color.a < 0.01) discard;
 
 /* DRAWBUFFERS:07 */
     gl_FragData[0] = color;
-    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); // Tiefe ohne Partikel
+    gl_FragData[1] = vec4(gl_FragCoord.z, vPlayer); // Tiefe ohne Partikel und Position
 }
