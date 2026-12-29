@@ -30,7 +30,7 @@ Since version 1.6 the pack has raytraced block light with real shadows. It needs
 |---|---|
 | ![Screenshot 1](img/Screenshot_1_Preset_Dead_Channel.jpg) | ![Screenshot 2](img/Screenshot_2_Preset_Backrooms_Found_Footage.jpg) |
 | ![Screenshot 3](img/Screenshot_3_Preset_Lost_Tape_Default.jpg) | ![Screenshot 4](img/Screenshot_4_Preset_Verity.jpg) |
-| ![Screenshot 5](img/Screenshot_5_Raytraced_Shadows.jpg) | |
+| ![Screenshot 5](img/Screenshot_5_Raytraced_Shadows_and_Reflections.jpg) | ![Screenshot 6](img/Screenshot_6_The_End.jpg) |
 
 ## Requirements
 
