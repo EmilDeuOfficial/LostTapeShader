@@ -41,12 +41,18 @@ vec4 lightInfo(int type) {
     if (type == 14) return vec4(1.00, 0.58, 0.24, 9.0);  // Kerzen
     if (type == 15) return vec4(0.42, 0.85, 0.55, 7.0);  // Leuchtflechte, Seegurke
     if (type == 16) return vec4(0.48, 0.14, 0.90, 9.0);  // weinender Obsidian
+    if (type == 18) return vec4(1.00, 0.34, 0.06, 8.0);  // Magmablock
     return vec4(0.0);
 }
 
-// Lichtquellen, die in grossen Haufen vorkommen (Glowstone, Lava, Portal)
+// Lichtquellen, die in grossen Haufen vorkommen (Glowstone, Lava, Portal, Magma)
 bool clustered(int type) {
-    return type == 4 || type == 7 || type == 8;
+    return type == 4 || type == 7 || type == 8 || type == 18;
+}
+
+// offene Flammen: Fackel, Laterne, Lagerfeuer, Feuer (auch blau und gruen)
+bool flame(int type) {
+    return type == 1 || type == 2 || type == 13;
 }
 
 // Durchlassfarbe von gefaerbtem Glas (Reihenfolge wie in block.properties)

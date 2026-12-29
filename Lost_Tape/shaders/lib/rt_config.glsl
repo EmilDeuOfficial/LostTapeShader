@@ -5,6 +5,7 @@
 #define RT_SOFT 1 // [1 2 4]
 #define COLOR_VIVID 0.85 // [0.00 0.50 0.70 0.85 1.00]
 #define RT_PLAYER // die Spielfigur wirft Fackelschatten
+#define RT_FLICKER // Feuer und Fackeln flackern leicht
 #define RT_RAYS // Lichtstrahlen um Fackeln und Lampen
 #define RT_RAYS_STRENGTH 1.00 // [0.50 0.75 1.00 1.50 2.00 3.00]
 #define REFLECTIONS // Spiegelungen auf glatten Bloecken und Wasser

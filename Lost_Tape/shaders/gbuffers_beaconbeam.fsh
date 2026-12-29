@@ -15,7 +15,12 @@ void main() {
     vec4 color = texture2D(texture, texcoord) * glcolor;
     if (color.a < 0.01) discard;
 
-/* DRAWBUFFERS:07 */
+    // Licht- und Materialpuffer ueberschreiben: sonst beleuchtet der
+    // deferred-Pass den Strahl mit den Bloecken dahinter und man sieht durch
+/* DRAWBUFFERS:01347 */
     gl_FragData[0] = color;
-    gl_FragData[1] = vec4(gl_FragCoord.z, vPlayer); // Tiefe ohne Partikel und Position
+    gl_FragData[1] = vec4(1.0, 0.0, 0.0, 1.0); // kein Sonnenschatten
+    gl_FragData[2] = vec4(0.0);                // kein Blocklicht
+    gl_FragData[3] = vec4(0.0);                // keine Spiegelung
+    gl_FragData[4] = vec4(gl_FragCoord.z, vPlayer); // Tiefe ohne Partikel und Position
 }

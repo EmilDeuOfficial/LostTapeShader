@@ -86,6 +86,7 @@ option.END_SKY=Custom End Sky & Mood
 option.END_EYE=Ender Eye in the Sky
 option.END_AURA=End Aura
 option.RT_PLAYER=Player Torch Shadow
+option.RT_FLICKER=Flickering Flames
 option.RT_RAYS=Light Rays
 option.RT_RAYS_STRENGTH=Light Ray Strength
 option.OW_SKY=New Overworld Sky

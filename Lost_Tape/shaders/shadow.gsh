@@ -31,6 +31,9 @@ uniform int entityId;
 layout(r32ui) uniform uimage3D voxelImg;
 layout(r32ui) uniform uimage3D shapeImg;
 layout(r32ui) uniform uimage3D lampImg;
+#ifdef REFLECTIONS
+layout(r32ui) uniform uimage3D faceImg;
+#endif
 
 #include "/lib/rt_voxel.glsl"
 
@@ -38,8 +41,10 @@ vec2 uvAt(float s, float t) {
     return vTexcoord[0] + (vTexcoord[1] - vTexcoord[0]) * s + (vTexcoord[2] - vTexcoord[0]) * t;
 }
 
+float solidAlpha = 0.5; // Buntglas ist halb durchsichtig und zaehlt trotzdem
+
 bool solidTexel(vec2 uv) {
-    return textureLod(gtexture, uv, 0.0).a >= 0.5;
+    return textureLod(gtexture, uv, 0.0).a >= solidAlpha;
 }
 
 void setCell(ivec3 s) {
@@ -68,6 +73,45 @@ void storeLamp(ivec3 p) {
     uint level = uint(clamp(vEmit[0] + 0.5, 0.0, 15.0));
     imageAtomicMax(lampImg, p, (level << 24) | (c.r << 16) | (c.g << 8) | c.b);
 }
+
+#ifdef REFLECTIONS
+// mittlere Farbe und Kontrast einer Blockseite fuer die Spiegelungen
+void storeFace(ivec3 p, vec3 n) {
+    vec3 sum = vec3(0.0);
+    float total = 0.0, lo = 1.0, hi = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec2 w = i == 0 ? vec2(0.12, 0.19) : i == 1 ? vec2(0.62, 0.22)
+               : i == 2 ? vec2(0.21, 0.66) : vec2(0.44, 0.41);
+        vec4 tx = textureLod(gtexture, uvAt(w.x, w.y), 0.0);
+        float luma = dot(tx.rgb, vec3(0.299, 0.587, 0.114));
+        sum += tx.rgb * tx.a;
+        total += tx.a;
+        if (tx.a > 0.5) { lo = min(lo, luma); hi = max(hi, luma); }
+    }
+    if (total <= 0.0) return;
+    uvec3 c = uvec3(clamp(sum / total * vColor[0].rgb, 0.0, 1.0) * 255.0 + 0.5);
+    uint contrast = uint(clamp(hi - lo, 0.0, 1.0) * 15.0 + 0.5);
+    int slot = n.y < -0.5 ? 0 : n.y > 0.5 ? 1 : 2;
+    imageAtomicMax(faceImg, p + ivec3(0, slot * VOXEL_DIM.y, 0),
+                   (contrast << 24) | (c.r << 16) | (c.g << 8) | c.b);
+
+    // ganze Blockseite: auch merken, wo ihre Textur liegt (x, y, Kantenlaenge)
+    vec3 an = abs(n);
+    int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : an.z > 0.99 ? 2 : -1;
+    if (axis < 0) return;
+    vec3 span = max(vPos[0], max(vPos[1], vPos[2])) - min(vPos[0], min(vPos[1], vPos[2]));
+    span[axis] = 1.0;
+    if (any(lessThan(span, vec3(0.99)))) return;
+    vec2 atlas = vec2(textureSize(gtexture, 0));
+    vec2 uvLo = min(vTexcoord[0], min(vTexcoord[1], vTexcoord[2])) * atlas;
+    vec2 uvHi = max(vTexcoord[0], max(vTexcoord[1], vTexcoord[2])) * atlas;
+    float edge = max(uvHi.x - uvLo.x, uvHi.y - uvLo.y);
+    if (edge < 1.0) return;
+    uvec2 at = uvec2(uvLo + 0.5);
+    imageAtomicMax(faceImg, p + ivec3(0, (slot + 3) * VOXEL_DIM.y, 0),
+                   (uint(log2(edge) + 0.5) << 28) | ((at.y & 16383u) << 14) | (at.x & 16383u));
+}
+#endif
 
 // ein Abtastpunkt etwa alle 1,5 Pixel, mehr bringt bei 2-Pixel-Zellen nichts
 int sampleSteps(vec3 a, vec3 b, vec3 c) {
@@ -164,6 +208,10 @@ void voxelize() {
     ivec3 p = block + VOXEL_DIM / 2;
     if (any(lessThan(p, ivec3(0))) || any(greaterThanEqual(p, VOXEL_DIM))) return;
 
+#ifdef REFLECTIONS
+    if ((gl_PrimitiveIDIn & 1) == 0 && (id < 10200 || id > 10216)) storeFace(p, n);
+#endif
+
     // ---- Lichtquellen und Buntglas ----
     int type = 0;
     bool bare = false; // nur der Code, keine Form
@@ -171,6 +219,7 @@ void voxelize() {
     else if (id == 10117) { type = 1; bare = true; } // Feuer
     else if (id == 10118) { type = 2; bare = true; } // Seelenfeuer
     else if (id == 10009) type = 8; // Portal
+    else if (id == 10119) type = 18; // Magmablock
 #ifdef IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE
     // leuchtender Block ohne Eintrag in block.properties (Mods)
     else if (vEmit[0] > 3.5) {
@@ -180,13 +229,23 @@ void voxelize() {
 #endif
     if (type > 0) {
         imageAtomicOr(voxelImg, p, uint(type) << 8);
-        // Glowstone, Lava und Portale vertreten sich gegenseitig und duerfen
+        // Glowstone, Lava, Portale und Magma vertreten sich gegenseitig und duerfen
         // sich nicht verdecken. Alle anderen Lampen werfen selbst Schatten
-        if (bare || type == 4 || type == 7 || type == 8) return;
+        if (bare || type == 4 || type == 7 || type == 8 || type == 18) return;
     }
     if (id > 10200 && id <= 10216) {
         imageAtomicOr(voxelImg, p, uint(id - 10200) << 16);
-        return;
+        // ganzer Glasblock: die Farbe reicht. Scheiben bekommen ihre duenne
+        // Form, sonst faerbt der ganze Block das Licht
+        vec3 gn = abs(n);
+        int ga = gn.x > 0.99 ? 0 : gn.y > 0.99 ? 1 : gn.z > 0.99 ? 2 : -1;
+        if (ga >= 0) {
+            vec3 q = vPos[0] - vec3(block);
+            vec3 span = max(vPos[0], max(vPos[1], vPos[2])) - min(vPos[0], min(vPos[1], vPos[2]));
+            span[ga] = 1.0;
+            if ((q[ga] < 0.01 || q[ga] > 0.99) && all(greaterThan(span, vec3(0.99)))) return;
+        }
+        solidAlpha = 0.05;
     }
 
     // Laub und Haengepflanzen: kein Abtasten, ein Bit reicht (sehr viele davon)
@@ -247,6 +306,12 @@ void voxelize() {
     layer = clamp(layer, 0, 7);
     ivec2 from = ivec2(floor(lo2 * 8.0 + 0.5));
     ivec2 to = ivec2(ceil(vec2(hi[u], hi[v]) * 8.0 - 0.5)) - 1;
+    // Glasscheiben nach aussen runden: am Mittelpfosten haben sie keine grosse
+    // Flaeche, sonst bleibt dort ein Strich ungefaerbtes Licht
+    if (solidAlpha < 0.5) {
+        from = ivec2(floor(lo2 * 8.0 + 0.01));
+        to = ivec2(ceil(vec2(hi[u], hi[v]) * 8.0 - 0.01)) - 1;
+    }
     ivec2 mid = clamp(ivec2((lo2 + vec2(hi[u], hi[v])) * 4.0), ivec2(0), ivec2(7));
     if (to.x < from.x) { from.x = mid.x; to.x = mid.x; }
     if (to.y < from.y) { from.y = mid.y; to.y = mid.y; }

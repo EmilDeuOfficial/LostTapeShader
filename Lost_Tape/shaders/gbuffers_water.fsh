@@ -1,4 +1,4 @@
-#version 120
+#version 430 compatibility
 
 #define LIGHT_GAMMA 1.20 // [0.80 0.90 1.00 1.10 1.20 1.35 1.50 1.75 2.00]
 #define NIGHT_BRIGHTNESS 1.00 // [0.00 0.50 1.00 1.50 2.00 3.00]
@@ -11,7 +11,7 @@
 #define FOG_LIMIT 128.0 // [64.0 96.0 128.0 160.0 192.0 256.0 512.0]
 #define FOG_BREATHING // langsames An- und Abschwellen des Nebels
 
-uniform sampler2D texture;
+uniform sampler2D gtexture;
 uniform sampler2D lightmap;
 uniform float sunAngle;
 uniform int heldBlockLightValue;
@@ -49,6 +49,11 @@ uniform float viewWidth;
 uniform float viewHeight;
 
 #include "/lib/reflect.glsl"
+#ifdef RT_ACTIVE
+#include "/lib/rt_common.glsl"
+#include "/lib/rt_trace.glsl"
+#include "/lib/voxel_reflect.glsl"
+#endif
 #endif
 
 #include "/lib/room.glsl"
@@ -95,7 +100,7 @@ vec3 layerFog(vec3 col, float distV) {
 varying vec3 vPlayer;
 
 void main() {
-    vec4 color = texture2D(texture, texcoord) * glcolor;
+    vec4 color = texture2D(gtexture, texcoord) * glcolor;
     if (color.a < 0.01) discard;
 
     vec3 light = texture2D(lightmap, lmcoord).rgb;
@@ -169,7 +174,7 @@ void main() {
         }
         vec3 n = normalize(mat3(gbufferModelView) * nWorld);
         vec3 v = normalize(viewPosition);
-        float amount = min(reflFresnel(isWater ? 0.06 : 0.05, v, n), isWater ? 0.75 : 0.35);
+        float amount = min(reflFresnel(isWater ? 0.03 : 0.012, v, n), isWater ? 0.30 : 0.07);
         amount *= REFLECTION_STRENGTH * (1.0 - smoothstep(48.0, 80.0, viewDist));
 
         vec4 hit = traceReflection(depthtex1, viewPosition + n * (0.03 + 0.002 * viewDist),
@@ -177,11 +182,27 @@ void main() {
         vec3 img = vec3(0.0);
         float found = 0.0;
         if (hit.w > 0.5) {
-            img = texture2D(colortex5, hit.xy).rgb;
+            img = vec3(0.0);
+            for (int k = 0; k < 9; k++) {
+                float a = float(k) * 2.39996;
+                float rad = 0.008 * sqrt((float(k) + 0.5) / 9.0);
+                img += texture2D(colortex5, hit.xy + vec2(cos(a), sin(a) * 1.7) * rad).rgb;
+            }
+            img = reflMute(img / 9.0);
             found = reflEdge(hit.xy);
         }
+        bool voxel = false;
+#ifdef RT_ACTIVE
+        vec3 dirW = normalize(mat3(gbufferModelViewInverse) * reflect(v, n));
+        vec4 vox = voxelReflection(vPlayer, nWorld, dirW, lmcoord.y, colortex5, depthtex1);
+        if (vox.a >= 0.0 && (hit.w < 0.5 || hit.z > vox.a - 0.6)) {
+            img = reflMute(vox.rgb);
+            found = 1.0;
+            voxel = true;
+        }
+#endif
         // Wasser unter freiem Himmel spiegelt ihn auch ausserhalb des Bildes
-        if (isWater) {
+        if (isWater && !voxel) {
             vec3 sky = fogColor * vec3(0.80, 0.85, 0.82);
             float open = smoothstep(0.5, 0.95, lmcoord.y);
             img = mix(sky, img, found);

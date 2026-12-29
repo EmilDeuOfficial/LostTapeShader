@@ -54,6 +54,11 @@ float reflEdge(vec2 uv) {
     return e.x * e.y;
 }
 
+// Spiegelbilder sind blasser als das Original
+vec3 reflMute(vec3 c) {
+    return mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 0.55) * 0.92;
+}
+
 float reflFresnel(float f0, vec3 viewDir, vec3 normal) {
     return f0 + (1.0 - f0) * pow(1.0 - clamp(dot(-viewDir, normal), 0.0, 1.0), 5.0);
 }

@@ -39,7 +39,20 @@ vec3 rtRays(vec2 uv, vec3 origin, float jitter) {
         vec2 off = (uv - at) * vec2(aspect, 1.0);
         float near_ = 1.0 - length(off) / radius;
         if (near_ <= 0.0) continue;
-        float w = near_ * near_ * (1.0 - smoothstep(24.0, 40.0, dist));
+        float w = near_ * near_ * near_ * (1.0 - smoothstep(24.0, 40.0, dist));
+        // hinter einer Wand gibt es keinen Schein: an der Lampe selbst pruefen
+        float shows = 0.0;
+        for (int s = 0; s < 5; s++) {
+            vec2 q = at + (s == 0 ? vec2(0.0)
+                   : vec2(s < 3 ? 1.0 : -1.0, (s == 1 || s == 3) ? 1.0 : -1.0) * radius * 0.06);
+            if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) { shows += 0.5; continue; }
+            vec4 g = texture2D(colortex7, q);
+            shows += g.x >= 1.0 ? 1.0 : smoothstep(dist - 1.5, dist - 0.8, length(g.gba));
+        }
+        w *= shows / 5.0;
+#ifdef RT_FLICKER
+        if (flame(type)) w *= 1.0 + 0.11 * flicker(lp);
+#endif
         for (int k = 0; k < RT_RAY_LIGHTS; k++) {
             if (w > weight[k]) {
                 for (int m = RT_RAY_LIGHTS - 1; m > k; m--) {
@@ -51,6 +64,8 @@ vec3 rtRays(vec2 uv, vec3 origin, float jitter) {
         }
     }
 
+    vec4 own = texture2D(colortex7, uv);
+    float ownDist = own.x >= 1.0 ? 1.0e6 : length(own.gba);
     for (int k = 0; k < RT_RAY_LIGHTS; k++) {
         if (weight[k] <= 0.002) break;
         // nur das Stueck um die Lampe absuchen: was dort steht (Gitter, Tuer,
@@ -64,11 +79,16 @@ vec3 rtRays(vec2 uv, vec3 origin, float jitter) {
             vec2 s = mix(spot[k].xy, end, (float(i) + jitter) / float(RT_RAY_STEPS));
             if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0) { open_ += 0.5; continue; }
             vec4 g = texture2D(colortex7, s);
-            // frei, wenn dort nichts VOR der Lampe steht (der Lampenblock zaehlt nicht)
-            if (g.x >= 1.0 || length(g.gba) > spot[k].z - 0.9) open_ += 1.0;
+            // verdeckt, was VOR der Lampe steht (der Lampenblock zaehlt nicht).
+            // Weich ueber gut 2 Bloecke: eine harte Grenze zeichnet Boegen an
+            // Waende, die wie falsche Schatten aussehen
+            open_ += g.x >= 1.0 ? 1.0 : smoothstep(spot[k].z - 2.8, spot[k].z - 0.4, length(g.gba));
         }
         open_ /= float(RT_RAY_STEPS);
-        sum += tone[k] * open_ * open_ * open_ * weight[k];
+        // auf einer Wand weit VOR der Lampe liegt kaum leuchtende Luft, sonst
+        // malt der Schein eine runde Scheibe darauf
+        float behind = smoothstep(spot[k].z - 3.0, spot[k].z - 0.3, ownDist);
+        sum += tone[k] * open_ * open_ * weight[k] * mix(0.25, 1.0, behind);
     }
-    return sum * 0.85;
+    return sum;
 }

@@ -86,6 +86,7 @@ option.END_SKY=Eigener End-Himmel & Stimmung
 option.END_EYE=Enderauge am Himmel
 option.END_AURA=End-Aura
 option.RT_PLAYER=Spieler wirft Fackelschatten
+option.RT_FLICKER=Flackernde Flammen
 option.RT_RAYS=Lichtstrahlen
 option.RT_RAYS_STRENGTH=Lichtstrahlen-Stärke
 option.OW_SKY=Neuer Overworld-Himmel

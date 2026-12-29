@@ -15,6 +15,8 @@ Since version 1.6 the pack has raytraced block light with real shadows. It needs
 - **Raytraced shadows** (Iris only): torches, lanterns, lava and other light blocks cast real soft shadows with colored light. Slabs, stairs, fences, doors and modded blocks cast shadows in their own shape
 - **Volumetric light shafts**: god rays marched through the shadow map. Fog darkens inside shadow columns, so bright streaks run along shadow edges
 - **Lamp light shafts**: torches and lanterns throw soft beams into the air, cut by gratings, doors and leaves in front of them
+- **Flickering flames** (Iris only): torches, lanterns, campfires and fire flicker and their shadows move with them. Magma blocks give off light
+- **Reflections**: water, glass, quartz and metal blocks reflect their surroundings, including trees and the undersides of blocks. Kept faint on purpose
 - **New skies**: blocky drifting clouds, stars and a warm dusk in the Overworld; a foggy End sky with a watching ender eye and a black abyss below the islands. Both can be switched off
 - **Contact shadows (SSAO)**: objects cast soft screen-space shadows in corners and around block light, so torches produce visible shading
 - **Smart torch light**: block light is exempt from the darkness curve and protects lit areas from shadow darkening, while caves stay pitch black
@@ -73,7 +75,7 @@ All options are adjustable in game under Shader Pack Settings, grouped into seve
 
 | Screen | Options |
 |---|---|
-| Ray Tracing & Reflections | Colored light with shadows on/off, block light strength, shadow softness, light color intensity, player torch shadow, lamp light shafts and strength, reflections on/off and strength |
+| Ray Tracing & Reflections | Colored light with shadows on/off, block light strength, shadow softness, light color intensity, player torch shadow, flickering flames, lamp light shafts and strength, reflections on/off and strength |
 | The End | New End sky and mood, ender eye, drifting sparks and ground mist |
 | Atmosphere & Fog | Fog density, fog start distance, sky fog, breathing fog, darkness, night brightness (moonlight), torch brightness, sky gloom, sun/moon toggles, size and brightness, dark room strength, water opacity, new Overworld sky |
 | Shadows & Light Shafts | Shadows on/off, strength, softness, anti-flicker bias, resolution, distance, sun path tilt, light shafts, shaft strength, shadow streak contrast, quality, contact shadows (SSAO) and strength |
