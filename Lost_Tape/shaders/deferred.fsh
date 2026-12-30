@@ -462,6 +462,11 @@ void main() {
     // exakt 100% geklemmt. Gelaende tief in der Wand ist damit BITGLEICH
     // mit dem Himmel dahinter — kein Chunk-Rand, keine Geisterhuegel,
     // aus keiner Hoehe. Unterhalb von 97% aendert sich praktisch nichts.
+#ifdef END_SKY
+    // im End gibt es dahinter nur Himmel: ferne Inseln ganz verschwinden lassen,
+    // nicht als halbe Schattenrisse stehen lassen
+    if (isEnd && depth < 1.0) fog = max(fog, smoothstep(wallEnd * 0.25, wallEnd * 0.78, dist));
+#endif
     fog = min(fog / 0.97, 1.0);
 
     // Die Transluzenten (Glas, Wasser, Portal, Partikel) sind hier noch
@@ -474,12 +479,18 @@ void main() {
     fogC *= roomShade(max(skySeen, float(eyeBrightnessSmooth.y) / 240.0), fogColor, nightVision);
 
     if (particle) fog = 0.0;
-    color.rgb = mix(color.rgb, fogC, fog);
-
     vec3 viewRay = normalize(playerPos - gbufferModelViewInverse[3].xyz);
 #ifdef END_SKY
+    // im End loest sich ferne Inseln in den Himmel dahinter auf: je dichter
+    // der Nebel, desto genauer seine Farbe, sonst bleibt ein Schattenriss
+    if (isEnd && depth < 1.0 && !particle && isEyeInWater == 0)
+        fogC = mix(fogC, endSky(viewRay, frameTimeCounter, false), smoothstep(0.10, 0.80, fog));
+#endif
+    color.rgb = mix(color.rgb, fogC, fog);
+
+#ifdef END_SKY
     if (isEnd && depth >= 1.0 && !particle && isEyeInWater == 0) {
-        color.rgb = endSky(viewRay, frameTimeCounter);
+        color.rgb = endSky(viewRay, frameTimeCounter, true);
         fog = 0.0;
         vivid = 0.0;
     }

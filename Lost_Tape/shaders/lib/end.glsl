@@ -40,7 +40,8 @@ vec3 endWisps(vec3 dir, float t) {
          * (1.0 - smoothstep(0.55, 0.95, -dir.y));
 }
 
-vec3 endSky(vec3 dir, float t) {
+// eye: auf Gelaende im Nebel ohne Auge, sonst schiene es durch die Inseln
+vec3 endSky(vec3 dir, float t, bool eye) {
     vec3 col = endHaze(dir, t, 0.96) + endWisps(dir, t);
     float away = smoothstep(0.06, 0.55, abs(dir.y)); // 0 am Horizont
     col *= 1.0 - 0.28 * away;
@@ -56,7 +57,7 @@ vec3 endSky(vec3 dir, float t) {
     vec3 right = normalize(cross(e, vec3(0.0, 1.0, 0.0)));
     vec3 up = cross(right, e);
     float c = dot(dir, e);
-    if (c > 0.8) {
+    if (eye && c > 0.8) {
         const float P = 0.017; // Kantenlaenge eines "Pixels", 16 Pixel breit
         vec2 q = floor(vec2(dot(dir, right), dot(dir, up)) / c / P) + 0.5; // -7.5..7.5
         float r = length(q);
