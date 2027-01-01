@@ -12,11 +12,14 @@ Since version 1.6 the pack has raytraced block light with real shadows. It needs
 
 - **Breathing fog**: dense exponential fog that slowly swells and recedes, with adjustable start distance and sky swallowing
 - **Real shadows**: distortion-mapped shadow maps including entities, with adjustable strength, softness (hard, PCF soft, very soft), resolution, distance and sun path tilt
-- **Raytraced shadows** (Iris only): torches, lanterns, lava and other light blocks cast real soft shadows with colored light. Slabs, stairs, fences, doors and modded blocks cast shadows in their own shape
-- **Volumetric light shafts**: god rays marched through the shadow map. Fog darkens inside shadow columns, so bright streaks run along shadow edges
-- **Lamp light shafts**: torches and lanterns throw soft beams into the air, cut by gratings, doors and leaves in front of them
+- **Raytraced shadows** (Iris only): torches, lanterns, lava and other light blocks cast real soft shadows with colored light. Slabs, stairs, fences, doors and modded blocks cast shadows in their own shape, and leaves throw the dappled pattern of their texture
+- **Global illumination** (Iris only): sunlight and lamp light bounce off surfaces and carry their color into shaded corners. Switchable, with selectable resolution, costs performance
+- **Volumetric light shafts**: god rays marched through the shadow map. Fog darkens inside shadow columns, so bright streaks run along shadow edges. Leaves, windows and towers cut rays out of the sun and moon
+- **Volumetric fog**: drifting wisps near sea level, lit by sun and moon, thicker at dawn, dusk and in rain
+- **Volumetric lamp light** (Iris only): the air around torches and lamps glows, with raytraced shadows in it
+- **Lamp light shafts**: torches and lanterns throw soft beams into the air, cut by gratings, doors and leaves in front of them. Off by default, volumetric lamp light already covers it
 - **Flickering flames** (Iris only): torches, lanterns, campfires and fire flicker and their shadows move with them. Magma blocks give off light
-- **Reflections**: water, glass, quartz and metal blocks reflect their surroundings, including trees and the undersides of blocks. Kept faint on purpose
+- **Reflections**: water, glass, quartz and metal blocks reflect their surroundings, including trees and the undersides of blocks. Sun and moon glitter on water. Kept faint on purpose
 - **New skies**: blocky drifting clouds, stars and a warm dusk in the Overworld; a foggy End sky with a watching ender eye and a black abyss below the islands. Both can be switched off
 - **Contact shadows (SSAO)**: objects cast soft screen-space shadows in corners and around block light, so torches produce visible shading
 - **Smart torch light**: block light is exempt from the darkness curve and protects lit areas from shadow darkening, while caves stay pitch black
@@ -75,10 +78,10 @@ All options are adjustable in game under Shader Pack Settings, grouped into seve
 
 | Screen | Options |
 |---|---|
-| Ray Tracing & Reflections | Colored light with shadows on/off, block light strength, shadow softness, light color intensity, player torch shadow, flickering flames, lamp light shafts and strength, reflections on/off and strength |
+| Ray Tracing & Reflections | Colored light with shadows on/off, block light strength, shadow quality and softness, how many lamps get their own shadow, global illumination with strength and resolution, light color intensity, player torch shadow, flickering flames, lamp light shafts and strength, reflections on/off and strength |
 | The End | New End sky and mood, ender eye, drifting sparks and ground mist |
 | Atmosphere & Fog | Fog density, fog start distance, sky fog, breathing fog, darkness, night brightness (moonlight), torch brightness, sky gloom, sun/moon toggles, size and brightness, dark room strength, water opacity, new Overworld sky |
-| Shadows & Light Shafts | Shadows on/off, strength, softness, anti-flicker bias, resolution, distance, sun path tilt, light shafts, shaft strength, shadow streak contrast, quality, contact shadows (SSAO) and strength |
+| Shadows & Light Shafts | Shadows on/off, strength, softness, anti-flicker bias, resolution, distance, sun path tilt, light shafts, shaft strength, shadow streak contrast, quality, sun and moon rays, volumetric fog and density, volumetric lamp light and strength, contact shadows (SSAO) and strength |
 | Retro / PSX | Vertex snap, snap resolution, snap on mobs, pixelation, pixel size, dithering, color depth |
 | Color Grade | Saturation, tint color (sepia, sickly green, cold blue), tint strength, contrast, faded blacks |
 | Analog Overlay | Film grain, vignette, chromatic aberration, scanlines, analog flicker, VHS wobble |
@@ -87,7 +90,7 @@ All options are adjustable in game under Shader Pack Settings, grouped into seve
 
 Lost Tape uses the OptiFine shader format that Iris and Oculus support. The gbuffers programs apply lightmap shaping, a gamma darkness curve with a separately sampled block-light exemption, plus optional PSX vertex snapping in clip space. The shadow and deferred passes use GLSL 430.
 
-With Iris, the shadow pass also writes every block into a voxel map with its shape, and compute passes collect the light sources around the player. The `deferred` pass shades the opaque scene: sun shadows from a distortion-warped shadow map, SSAO, raytraced block light and the breathing fog. Two further passes smooth the traced light and add reflections. Water and glass then blend over the fogged scene and fog themselves at their own distance, so fog behind glass matches the fog beside it. The light-shaft glow follows in `composite`.
+With Iris, the shadow pass also writes every block into a voxel map with its shape, and compute passes collect the light sources around the player. The `deferred` pass shades the opaque scene: sun shadows from a distortion-warped shadow map, SSAO, raytraced block light and the breathing fog. Lamp light is traced at half resolution, bounced light at a selectable resolution and collected over many frames, both scaled up along the surfaces so textures stay sharp. Two further passes smooth the traced light and add reflections. Water and glass then blend over the fogged scene and fog themselves at their own distance, so fog behind glass matches the fog beside it. Light shafts, volumetric fog and lamp glow follow in `composite` and are smoothed in `composite1`.
 
 The `final` pass handles the analog grade: black lift, contrast, desaturation, tint, ordered-dither color quantization, grain, scanlines, flicker, vignette and chromatic aberration. The Nether and End are detected at runtime from the fog color and get their own fog density and base brightness.
 

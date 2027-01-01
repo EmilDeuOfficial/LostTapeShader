@@ -19,7 +19,7 @@
 #define SSAO // Kontaktschatten: Objekte werfen weiche Schatten in Ecken & um Blocklicht
 #define SSAO_STRENGTH 0.50 // [0.25 0.50 0.75 1.00]
 #define LIGHT_SHAFTS // volumetrische Licht-/Schattenstreifen im Nebel
-#define VL_SAMPLES 8 // [8 12 16 24 32]
+#define VL_SAMPLES 12 // [8 12 16 24 32]
 #define VL_DARKEN 0.35 // [0.00 0.20 0.35 0.50 0.70]
 
 #include "/lib/rt_config.glsl"
@@ -31,10 +31,15 @@ const int colortex5Format = RGBA16F;
 const int colortex6Format = RGBA16F;
 const int colortex7Format = RGBA32F;
 const int colortex8Format = RGBA16F;
+const int colortex9Format = RGBA16F;
+const int colortex10Format = RGBA16F;
+const int colortex11Format = RGBA16F;
+const int colortex12Format = RGBA16F;
+const bool colortex10Clear = false;
 const vec4 colortex7ClearColor = vec4(1.0, 0.0, 0.0, 0.0);
 */
 const int shadowMapResolution = 1024; // [1024 2048 3072 4096]
-const float shadowDistance = 96.0; // [64.0 96.0 120.0 160.0 200.0 256.0]
+const float shadowDistance = 64.0; // [64.0 96.0 120.0 160.0 200.0 256.0]
 // ohne diese Zeile zeichnet der Schatten-Durchlauf die ganze Sichtweite
 const float shadowDistanceRenderMul = 1.0;
 const float sunPathRotation = -30.0; // [-40.0 -30.0 -20.0 -10.0 0.0 10.0 20.0 30.0 40.0]
@@ -288,8 +293,6 @@ void main() {
     // ============ Blocklicht (Raytracing) ============
     float vivid = 0.0;
 #ifdef RT_ACTIVE
-    vec3 rtLight = vec3(0.0);
-    vec3 rtSpec = vec3(0.0);
     float rtFactor = 0.0; // 0 = dieses Pixel bekommt kein Blocklicht
     vec4 albedo = texture2D(colortex3, texcoord);
     if (depth < 1.0 && !isHand && !particle && albedo.a > 0.5) {
@@ -300,23 +303,12 @@ void main() {
             color.rgb += albedo.rgb * (0.30 + 0.90 * smoothstep(0.35, 0.80, a));
             vivid = COLOR_VIVID;
         } else {
-            vec3 n = normalize(nm.xyz * 2.0 - 1.0);
+            // das Licht selbst rechnet deferred1 in halber Aufloesung; hier
+            // nur, wie stark es an diesem Pixel ankommt
             vec2 lm = texture2D(colortex1, texcoord).xy;
-            float blockL = clamp((lm.x - 0.03125) / 0.9375, 0.0, 1.0);
-            vec3 viewDir = normalize(playerPos - gbufferModelViewInverse[3].xyz);
-            vec3 p = playerPos + fract(cameraPosition) + vec3(VOXEL_DIM / 2)
-                   + n * (0.02 + dist * 0.0004);
-
-            int slot = int(bayer4(gl_FragCoord.xy) * 16.0 + 0.5);
-            vec3 spec;
-            rtLight = rtLighting(p, n, reflect(viewDir, n), blockL, slot, spec) * RT_STRENGTH;
             // bei Tageslicht faellt Fackellicht kaum auf
             float day = clamp(sin(sunAngle * 6.2831853) * 4.0, 0.0, 1.0);
             float damp = 1.0 - 0.7 * lm.y * day;
-#ifdef REFLECTIONS
-            // Glanzlichter auf glatten Bloecken
-            if (nm.a > 0.1) rtSpec = spec * (nm.a > 0.3 ? 0.9 : 0.45) * REFLECTION_STRENGTH;
-#endif
             rtFactor = aoMul * damp;
         }
     }
@@ -514,8 +506,8 @@ void main() {
     // Alpha: wie viel farbiges Licht hier liegt (final entsaettigt dort weniger)
     gl_FragData[1] = vec4(albedo.rgb, vivid * (1.0 - fog));
     // der Nebel liegt schon auf color: das Licht wird entsprechend gedaempft
-    gl_FragData[2] = vec4(rtLight, rtFactor * (1.0 - fog));
-    gl_FragData[3] = vec4(rtSpec, 1.0);
+    gl_FragData[2] = vec4(0.0, 0.0, 0.0, rtFactor * (1.0 - fog));
+    gl_FragData[3] = vec4(0.0);
 #ifdef RT_RAYS
     // Lichtstrahlen in der Luft vor der Flaeche (bei Partikeln bis zu ihnen)
     vec3 scatter = vec3(0.0);

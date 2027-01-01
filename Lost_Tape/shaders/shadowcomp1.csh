@@ -1,7 +1,7 @@
 #version 430 compatibility
 
-// LOST TAPE — alle Lichtquellen der Voxel-Karte einsammeln: jede Zelle
-// (8x8x8 Bloecke) merkt sich die Lichter, deren Reichweite sie beruehrt
+// LOST TAPE — alle Lichtquellen der Voxel-Karte in eine Liste sammeln.
+// shadowcomp2 verteilt sie auf die Zellen
 
 #include "/lib/rt_config.glsl"
 
@@ -56,27 +56,7 @@ void main() {
     if (type == 0) return;
     if (clustered(type) && !represents(p, type)) return;
 
-    float level = type == LAMP_TYPE ? float(texelFetch(lampSampler, p, 0).r >> 24)
-                                    : lightInfo(type).a;
-    if (level <= 0.0) return;
-    vec3 center = vec3(p) + 0.5;
-    ivec3 lo = clamp(ivec3(floor((center - level) / float(CELL_SIZE))), ivec3(0), CELL_DIM - 1);
-    ivec3 hi = clamp(ivec3(floor((center + level) / float(CELL_SIZE))), ivec3(0), CELL_DIM - 1);
-    uint packed_ = uint(p.x) | (uint(p.y) << 8) | (uint(p.z) << 16) | (uint(type) << 24);
-
-    if (distance(center, vec3(VOXEL_DIM / 2)) < 40.0) {
-        uint k = atomicAdd(cells[NEAR_CELL].count, 1u);
-        if (k < uint(CELL_CAP)) cells[NEAR_CELL].light[k] = packed_;
-    }
-
-    for (int x = lo.x; x <= hi.x; x++)
-    for (int y = lo.y; y <= hi.y; y++)
-    for (int z = lo.z; z <= hi.z; z++) {
-        vec3 mn = vec3(x, y, z) * float(CELL_SIZE);
-        if (distance(clamp(center, mn, mn + float(CELL_SIZE)), center) >= level) continue;
-        int ci = cellIndex(ivec3(x, y, z));
-        uint n = atomicAdd(cells[ci].count, 1u);
-        if (n < uint(CELL_CAP)) cells[ci].light[n] = packed_;
-    }
+    uint k = atomicAdd(allCount, 1u);
+    if (k < uint(ALL_CAP)) allLights[k] = lightKey(p, type, 0.0);
 #endif
 }

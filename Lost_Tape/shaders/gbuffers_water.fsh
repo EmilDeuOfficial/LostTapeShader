@@ -50,6 +50,10 @@ uniform float viewHeight;
 
 #include "/lib/reflect.glsl"
 #ifdef RT_ACTIVE
+uniform vec3 shadowLightPosition;
+uniform sampler2D shadowtex1;
+uniform mat4 shadowModelView;
+uniform mat4 shadowProjection;
 #include "/lib/rt_common.glsl"
 #include "/lib/rt_trace.glsl"
 #include "/lib/voxel_reflect.glsl"
@@ -204,6 +208,9 @@ void main() {
         // Wasser unter freiem Himmel spiegelt ihn auch ausserhalb des Bildes
         if (isWater && !voxel) {
             vec3 sky = fogColor * vec3(0.80, 0.85, 0.82);
+#ifdef RT_ACTIVE
+            sky = reflSky(dirW);
+#endif
             float open = smoothstep(0.5, 0.95, lmcoord.y);
             img = mix(sky, img, found);
             found = max(found, open);
@@ -213,6 +220,24 @@ void main() {
         float alpha = 1.0 - (1.0 - color.a) * (1.0 - amount);
         color.rgb = (img * amount + color.rgb * color.a * (1.0 - amount)) / max(alpha, 0.001);
         color.a = alpha;
+#ifdef RT_ACTIVE
+        // Glitzerbahn: feinere Wellen als fuers Spiegelbild
+        if (isWater && nWorld.y > 0.9) {
+            vec3 w = vPlayer + mod(cameraPosition, vec3(1024.0));
+            vec3 g = nWorld;
+            g.x += 0.045 * sin(w.x * 5.3 + w.z * 3.1 + frameTimeCounter * 2.7) + 0.030 * sin(w.z * 11.0 - frameTimeCounter * 3.9);
+            g.z += 0.045 * sin(w.z * 4.7 - w.x * 2.3 + frameTimeCounter * 2.2) + 0.030 * sin(w.x * 9.0 + frameTimeCounter * 3.3);
+            vec3 ray = reflect(normalize(vPlayer - gbufferModelViewInverse[3].xyz), normalize(g));
+            vec3 glint = reflGlint(vPlayer, ray, 220.0) * smoothstep(0.5, 0.95, lmcoord.y)
+                       * min(0.8 * REFLECTION_STRENGTH, 1.0);
+            float add = clamp(max(glint.r, max(glint.g, glint.b)), 0.0, 1.0);
+            if (add > 0.0) {
+                float joined = 1.0 - (1.0 - color.a) * (1.0 - add);
+                color.rgb = (color.rgb * color.a + glint) / max(joined, 0.001);
+                color.a = joined;
+            }
+        }
+#endif
     }
 #endif
 

@@ -18,6 +18,7 @@ void main() {
     if (i < 2048u) cells[i].count = 0u;
     if (i == 0u) {
         cells[NEAR_CELL].count = 0u;
+        allCount = 0u;
         // Figur uebergeben, Sammelliste fuer das naechste Bild leeren
         uint n = min(playerLive, uint(PLAYER_TRIS));
         vec3 lo = vec3(1.0e6), hi = vec3(-1.0e6);

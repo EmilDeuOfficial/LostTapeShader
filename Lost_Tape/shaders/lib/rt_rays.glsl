@@ -7,20 +7,28 @@
 #define RT_RAY_LIGHTS 3
 #define RT_RAY_STEPS 14
 
-// uv: Pixel, jitter: 0..1 je Pixel eines 4x4-Feldes, eye: Kamera in Voxel-Koordinaten
+#define RT_RAY_FULL 1.0 // so viel Schein zusammen, dann wird er gedeckelt
+
+// uv: Pixel, jitter: 0..1 je Pixel eines 4x4-Feldes, eye: Kamera in Voxel-Koordinaten.
+// ALLE Lampen zaehlen - nur die staerksten zu nehmen zeichnete Kreise, wo die
+// Auswahl wechselt. Was vor ihnen steht, wird nur fuer die staerksten gesucht
 vec3 rtRays(vec2 uv, vec3 origin, float jitter) {
     float aspect = viewWidth / viewHeight;
-    vec3 sum = vec3(0.0);
-    float weight[RT_RAY_LIGHTS];
-    vec4 spot[RT_RAY_LIGHTS]; // xy = Lampe im Bild, z = Abstand, w = Radius im Bild
-    vec3 tone[RT_RAY_LIGHTS];
-    for (int k = 0; k < RT_RAY_LIGHTS; k++) { weight[k] = 0.0; spot[k] = vec4(0.0); tone[k] = vec3(0.0); }
+    // ein Platz mehr: der erste, der nicht mehr abgesucht wird
+    float score[RT_RAY_LIGHTS + 1];
+    vec4 spot[RT_RAY_LIGHTS + 1]; // xy = Lampe im Bild, z = Abstand, w = Radius im Bild
+    vec3 part[RT_RAY_LIGHTS + 1]; // Schein, wenn nichts davor steht
+    for (int k = 0; k <= RT_RAY_LIGHTS; k++) { score[k] = 0.0; spot[k] = vec4(0.0); part[k] = vec3(0.0); }
+    vec3 all_ = vec3(0.0);
+
+    vec4 own = texture2D(colortex7, uv);
+    float ownDist = own.x >= 1.0 ? 1.0e6 : length(own.gba);
 
     int count = int(min(cells[NEAR_CELL].count, uint(CELL_CAP)));
     for (int i = 0; i < count; i++) {
         uint pk = cells[NEAR_CELL].light[i];
-        int type = int(pk >> 24);
-        vec3 lp = vec3(float(pk & 255u), float((pk >> 8) & 255u), float((pk >> 16) & 255u)) + 0.5;
+        int type = lightKind(pk);
+        vec3 lp = lightPos(pk);
         if (type == 1 || type == 2 || type == 3 || type == 13) lp.y += 0.15;
         vec4 view = gbufferModelView * vec4(lp - origin, 1.0);
         if (view.z > -0.3) continue; // hinter der Kamera
@@ -53,21 +61,31 @@ vec3 rtRays(vec2 uv, vec3 origin, float jitter) {
 #ifdef RT_FLICKER
         if (flame(type)) w *= 1.0 + 0.11 * flicker(lp);
 #endif
-        for (int k = 0; k < RT_RAY_LIGHTS; k++) {
-            if (w > weight[k]) {
-                for (int m = RT_RAY_LIGHTS - 1; m > k; m--) {
-                    weight[m] = weight[m - 1]; spot[m] = spot[m - 1]; tone[m] = tone[m - 1];
+        // auf einer Wand weit VOR der Lampe liegt kaum leuchtende Luft, sonst
+        // malt der Schein eine runde Scheibe darauf
+        float behind = smoothstep(dist - 3.0, dist - 0.3, ownDist);
+        vec3 glow = info.rgb * w * mix(0.25, 1.0, behind);
+        all_ += glow;
+
+        float rank = dot(glow, vec3(0.333));
+        for (int k = 0; k <= RT_RAY_LIGHTS; k++) {
+            if (rank > score[k]) {
+                for (int m = RT_RAY_LIGHTS; m > k; m--) {
+                    score[m] = score[m - 1]; spot[m] = spot[m - 1]; part[m] = part[m - 1];
                 }
-                weight[k] = w; spot[k] = vec4(at, dist, radius); tone[k] = info.rgb;
+                score[k] = rank; spot[k] = vec4(at, dist, radius); part[k] = glow;
                 break;
             }
         }
     }
 
-    vec4 own = texture2D(colortex7, uv);
-    float ownDist = own.x >= 1.0 ? 1.0e6 : length(own.gba);
+    float seen[RT_RAY_LIGHTS];
+    float over[RT_RAY_LIGHTS]; // wie weit vor der ersten, die nicht abgesucht wird
+    float seenSum = 0.0, overSum = 0.0;
     for (int k = 0; k < RT_RAY_LIGHTS; k++) {
-        if (weight[k] <= 0.002) break;
+        seen[k] = 1.0;
+        over[k] = 0.0;
+        if (score[k] <= 0.0) continue;
         // nur das Stueck um die Lampe absuchen: was dort steht (Gitter, Tuer,
         // Laub), schneidet Balken in den Schein. Der Boden weiter weg nicht
         vec2 to = uv - spot[k].xy;
@@ -85,10 +103,20 @@ vec3 rtRays(vec2 uv, vec3 origin, float jitter) {
             open_ += g.x >= 1.0 ? 1.0 : smoothstep(spot[k].z - 2.8, spot[k].z - 0.4, length(g.gba));
         }
         open_ /= float(RT_RAY_STEPS);
-        // auf einer Wand weit VOR der Lampe liegt kaum leuchtende Luft, sonst
-        // malt der Schein eine runde Scheibe darauf
-        float behind = smoothstep(spot[k].z - 3.0, spot[k].z - 0.3, ownDist);
-        sum += tone[k] * open_ * open_ * weight[k] * mix(0.25, 1.0, behind);
+        seen[k] = open_ * open_;
+        over[k] = score[k] - score[RT_RAY_LIGHTS] + 0.001 * score[k];
+        seenSum += over[k] * seen[k];
+        overSum += over[k];
     }
-    return sum;
+    if (overSum <= 0.0) return vec3(0.0);
+
+    float mean = seenSum / overSum;
+    vec3 sum = all_ * mean;
+    for (int k = 0; k < RT_RAY_LIGHTS; k++) {
+        if (score[k] <= 0.0) continue;
+        sum += part[k] * (seen[k] - mean) * clamp(over[k] / (0.25 * score[k]), 0.0, 1.0);
+    }
+    sum = max(sum, vec3(0.0));
+    float total = dot(sum, vec3(0.333)) / RT_RAY_FULL;
+    return sum / sqrt(1.0 + total * total);
 }

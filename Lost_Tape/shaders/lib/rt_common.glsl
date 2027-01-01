@@ -14,10 +14,31 @@ struct LightCell {
     uint light[CELL_CAP];
 };
 
-// Groesse in shaders.properties: 16*8*16 Zellen * 97 uint * 4 Byte
+// alle Lichter der Karte, Zwischenspeicher fuer die Zellen-Listen
+const int ALL_CAP = 8192;
+
+// Groesse in shaders.properties: (2049 Zellen * 97 + 1 + ALL_CAP) * 4 Byte
 layout(std430, binding = 0) buffer LightCells {
-    LightCell cells[];
+    LightCell cells[2049];
+    uint allCount;
+    uint allLights[ALL_CAP];
 };
+
+// Listen-Eintrag: Rang (7 Bit), z (7), y (6), x (7), Typ (5). Die Liste ist
+// absteigend sortiert, der Rang steht deshalb vorne
+uint lightKey(ivec3 p, int type, float rank) {
+    uint r = uint(1.0 + 126.0 * clamp(rank, 0.0, 1.0));
+    return (r << 25) | (uint(p.z) << 18) | (uint(p.y) << 12) | (uint(p.x) << 5) | uint(type);
+}
+
+int lightKind(uint pk) {
+    return int(pk & 31u);
+}
+
+// Mitte des Leuchtblocks in Voxel-Koordinaten
+vec3 lightPos(uint pk) {
+    return vec3(float((pk >> 5) & 127u), float((pk >> 12) & 63u), float((pk >> 18) & 127u)) + 0.5;
+}
 
 int cellIndex(ivec3 c) {
     return c.x + CELL_DIM.x * (c.y + CELL_DIM.y * c.z);

@@ -3,17 +3,35 @@
 uniform usampler3D voxelSampler;
 uniform usampler3D shapeSampler;
 uniform usampler3D lampSampler;
+uniform usampler3D faceSampler; // je Seite (unten, oben, Seite): Farbe, Textur-Lage
+uniform sampler2D blockAtlas;
 
 // jedes Licht, das merklich beitraegt, bekommt einen eigenen Strahl: geschaetzte
 // Lichter schienen durch Waende. Ein Strahl gegen eine Wand endet frueh
-#define RT_LIGHTS_TRACED 12
+// so viele Lampen bekommen je Pixel einen eigenen Schattenstrahl (RT_LIGHT_COUNT)
 #define RT_LIGHT_MIN 0.006
+
+// Textur-Koordinate auf einer Blockseite, f = Stelle im Block
+vec2 faceUv(vec3 n, vec3 f) {
+    return n.y > 0.5 ? f.xz
+         : n.y < -0.5 ? vec2(f.x, 1.0 - f.z)
+         : n.z < -0.5 ? vec2(1.0 - f.x, 1.0 - f.y)
+         : n.z > 0.5 ? vec2(f.x, 1.0 - f.y)
+         : n.x < -0.5 ? vec2(f.z, 1.0 - f.y)
+         : vec2(1.0 - f.z, 1.0 - f.y);
+}
+
+// so nah am Startpunkt darf die eigene Flaeche noch im Weg liegen. Auf geraden
+// Flaechen reicht fast nichts (Schatten setzen direkt am Fuss an), schraege
+// Formen brauchen mehr, sonst beschatten sie sich selbst
+float rtSelf = 0.15;
 
 // trifft der Strahl die Form eines Blocks? DDA durch seine 8x8x8 Teilwuerfel
 // zwischen den Strahl-Parametern t0 (Eintritt) und t1 (Austritt)
 bool rtShape(ivec3 v, uint code, vec3 a, vec3 dir, vec3 inv, float t0, float t1) {
-    // direkt an der eigenen Flaeche zaehlt nichts (sonst beschattet sie sich)
-    t0 = max(t0, 0.15);
+    // Teilwuerfel, in denen der Strahl schon startet, gehoeren zur eigenen
+    // Flaeche. Sobald er einmal im Freien war, zaehlt alles
+    bool own = t0 < rtSelf;
     if (t0 >= t1) return false;
     vec3 q = (a + dir * t0 - vec3(v)) * 8.0;
     ivec3 c = clamp(ivec3(floor(q)), ivec3(0), ivec3(7));
@@ -21,27 +39,56 @@ bool rtShape(ivec3 v, uint code, vec3 a, vec3 dir, vec3 inv, float t0, float t1)
     vec3 delta = inv / 8.0;
     vec3 side = t0 + (vec3(stp) * (vec3(c) - q) + vec3(stp) * 0.5 + 0.5) * delta;
 
+    float entry = t0;
     for (int i = 0; i < 24; i++) {
         // ganze Blockseiten liegen nicht in shapeImg, nur als Bit im Code
+        bool hit = false;
         for (int k = 0; k < 3; k++) {
-            if (c[k] == 0 && (code & faceBit(k, false)) != 0u) return true;
-            if (c[k] == 7 && (code & faceBit(k, true)) != 0u) return true;
+            if (c[k] == 0 && (code & faceBit(k, false)) != 0u) hit = true;
+            if (c[k] == 7 && (code & faceBit(k, true)) != 0u) hit = true;
         }
         ivec3 s = (v - SHAPE_MIN) * 8 + c;
         uint bits = texelFetch(shapeSampler, ivec3(s.x >> 5, s.y, s.z), 0).r;
-        if ((bits & (1u << (s.x & 31))) != 0u) return true;
+        if ((bits & (1u << (s.x & 31))) != 0u) hit = true;
+        if (!hit) own = false;
+        else if (!own || entry >= rtSelf) return true;
 
         float t;
         if (side.x < side.y && side.x < side.z) { t = side.x; side.x += delta.x; c.x += stp.x; }
         else if (side.y < side.z)               { t = side.y; side.y += delta.y; c.y += stp.y; }
         else                                    { t = side.z; side.z += delta.z; c.z += stp.z; }
         if (t >= t1 || any(lessThan(c, ivec3(0))) || any(greaterThan(c, ivec3(7)))) break;
+        entry = t;
     }
     return false;
 }
 
-// durch Laub und Haengepflanzen faellt ein Teil des Lichts, als Flecken
+// Laub und Haengepflanzen: wo die Textur ein Loch hat, geht das Licht ganz
+// durch, sonst nur zum Teil - so fallen echte Blattmuster auf den Boden
 #define RT_LEAF_PASS 0.55
+
+// Durchlass an der Blockseite, durch die der Punkt q liegt; -1 ohne Textur
+float leafSide(ivec3 v, vec3 q) {
+    vec3 f = clamp(q - vec3(v), 0.0, 1.0);
+    vec3 d = abs(f - 0.5);
+    vec3 n = d.x >= d.y && d.x >= d.z ? vec3(sign(f.x - 0.5), 0.0, 0.0)
+           : d.y >= d.z ? vec3(0.0, sign(f.y - 0.5), 0.0) : vec3(0.0, 0.0, sign(f.z - 0.5));
+    int slot = n.y < -0.5 ? 0 : n.y > 0.5 ? 1 : 2;
+    uint where = texelFetch(faceSampler, v + ivec3(0, (slot + 3) * VOXEL_DIM.y, 0), 0).r;
+    if (where == 0u) return -1.0;
+    vec2 lo = vec2(float(where & 16383u), float((where >> 14) & 16383u));
+    vec2 uv = clamp(faceUv(n, f), 0.02, 0.98);
+    vec2 at = (lo + uv * exp2(float(where >> 28))) / vec2(textureSize(blockAtlas, 0));
+    return textureLod(blockAtlas, at, 0.0).a < 0.5 ? 1.0 : RT_LEAF_PASS;
+}
+
+// Ein- und Austrittsseite: zwei Lagen Blaetter hintereinander
+float leafLight(ivec3 v, vec3 a, vec3 dir, float t0, float t1) {
+    float front = leafSide(v, a + dir * t0);
+    if (front < 0.0) return RT_LEAF_PASS; // Haengepflanze ohne ganze Seite
+    float back = leafSide(v, a + dir * t1);
+    return back < 0.0 ? front : front * back;
+}
 
 #ifdef RT_PLAYER
 #include "/lib/rt_player.glsl"
@@ -110,7 +157,7 @@ vec3 rtTrace(vec3 a, vec3 b) {
             int pane = int((first >> 16) & 31u);
             if (pane > 0) tint *= glassTint(pane - 1);
             else if ((first & VOX_POROUS) == 0u) return vec3(0.0);
-            else tint *= RT_LEAF_PASS;
+            else tint *= RT_LEAF_PASS; // geformte Haengepflanze
         }
     }
     for (int i = 0; i < 48; i++) {
@@ -131,25 +178,31 @@ vec3 rtTrace(vec3 a, vec3 b) {
             if (!shaped || blocked) tint *= glassTint(glass - 1);
         } else if (blocked) {
             if ((code & VOX_POROUS) == 0u) return vec3(0.0);
-            tint *= RT_LEAF_PASS;
+            tint *= leafLight(v, a, dir, t, min(min(side.x, min(side.y, side.z)), len));
         }
     }
     return tint;
 }
 
-// weiche Schatten: die Flamme ist eine kleine Scheibe. Jedes Pixel eines
+// weiche Schatten: die Lichtquelle ist eine Scheibe. Jedes Pixel eines
 // 4x4-Feldes (slot 0..15) zielt auf andere Punkte darauf, deferred1 mittelt
 // das Feld - zusammen 16 * RT_SOFT Strahlen ohne Stufen und ohne Rauschen
-#define RT_FLAME_RADIUS 0.24
+// Flammen und Staebe sind klein und werfen scharfe Schatten, leuchtende
+// Bloecke sind gross und werfen weiche
+float sourceRadius(int type) {
+    bool small = type == 1 || type == 2 || type == 3 || type == 6 || type == 9
+              || type == 13 || type == 14 || type == 15;
+    return min((small ? 0.20 : 0.42) * RT_SOFTNESS, 0.48);
+}
 
-vec3 rtShadow(vec3 p, vec3 lp, int slot) {
+vec3 rtShadow(vec3 p, vec3 lp, float radius, int slot) {
     vec3 dir = normalize(lp - p);
     vec3 u = normalize(cross(dir, abs(dir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 w = cross(dir, u);
     vec3 sum = vec3(0.0);
     for (int i = 0; i < RT_SOFT; i++) {
         int s = slot + 16 * i;
-        float rad = RT_FLAME_RADIUS * sqrt((float(s) + 0.5) / float(16 * RT_SOFT));
+        float rad = radius * sqrt((float(s) + 0.5) / float(16 * RT_SOFT));
         float ang = float(s) * 2.39996;
         sum += rtTrace(p, lp + (u * cos(ang) + w * sin(ang)) * rad);
     }
@@ -173,8 +226,8 @@ float flicker(vec3 lp) {
 
 // ein Listen-Eintrag am Punkt p: Position, Farbe und Winkel zur Flaeche
 bool rtLight(uint pk, vec3 p, vec3 n, out vec3 lp, out vec3 col, out float ndl) {
-    int type = int(pk >> 24);
-    lp = vec3(float(pk & 255u), float((pk >> 8) & 255u), float((pk >> 16) & 255u)) + 0.5;
+    int type = lightKind(pk);
+    lp = lightPos(pk);
     if (type == 1 || type == 2 || type == 3 || type == 13) lp.y += 0.15;
     vec4 info = lightInfo(type);
     if (type == LAMP_TYPE) {
@@ -215,9 +268,10 @@ vec3 rtLighting(vec3 p, vec3 n, vec3 r, float blockL, int slot, out vec3 spec) {
     // keine bekannte Lichtquelle, aber Blocklicht (z. B. aus Mods)
     if (count == 0) return rtFallback(blockL);
 
-    uint bestPk[RT_LIGHTS_TRACED];
-    float bestW[RT_LIGHTS_TRACED];
-    for (int k = 0; k < RT_LIGHTS_TRACED; k++) { bestPk[k] = 0u; bestW[k] = 0.0; }
+    // ein Platz mehr: die erste Lampe ohne Strahl
+    uint bestPk[RT_LIGHT_COUNT + 1];
+    float bestW[RT_LIGHT_COUNT + 1];
+    for (int k = 0; k <= RT_LIGHT_COUNT; k++) { bestPk[k] = 0u; bestW[k] = 0.0; }
     vec3 bounce = vec3(0.0);
     vec3 all_ = vec3(0.0);
 
@@ -231,9 +285,9 @@ vec3 rtLighting(vec3 p, vec3 n, vec3 r, float blockL, int slot, out vec3 spec) {
         all_ += col * ndl;
         float w = dot(col, vec3(0.333)) * ndl;
         // in die Rangliste einsortieren
-        for (int k = 0; k < RT_LIGHTS_TRACED; k++) {
+        for (int k = 0; k <= RT_LIGHT_COUNT; k++) {
             if (w > bestW[k]) {
-                for (int m = RT_LIGHTS_TRACED - 1; m > k; m--) {
+                for (int m = RT_LIGHT_COUNT; m > k; m--) {
                     bestPk[m] = bestPk[m - 1];
                     bestW[m] = bestW[m - 1];
                 }
@@ -243,27 +297,39 @@ vec3 rtLighting(vec3 p, vec3 n, vec3 r, float blockL, int slot, out vec3 spec) {
         }
     }
 
-    vec3 diffuse = vec3(0.0);
-    vec3 traced = vec3(0.0);
+    // gerade Flaeche oder schraege Form? (siehe rtSelf)
+    rtSelf = max(abs(n.x), max(abs(n.y), abs(n.z))) > 0.99 ? 0.03 : 0.15;
+
+    vec3 part[RT_LIGHT_COUNT]; // Licht ohne Schatten
+    vec3 seen[RT_LIGHT_COUNT];
+    float over[RT_LIGHT_COUNT]; // wie weit vor der ersten ohne Strahl
+    vec3 seenSum = vec3(0.0);
+    float overSum = 0.0;
     vec3 shown = vec3(0.0); // Farbe der sichtbaren Lichter, fuer das indirekte
     int used = 0;
-    for (int k = 0; k < RT_LIGHTS_TRACED; k++) {
+    for (int k = 0; k < RT_LIGHT_COUNT; k++) {
         if (bestW[k] <= RT_LIGHT_MIN) break;
         rtLight(bestPk[k], p, n, lp, col, ndl);
-        vec3 vis = rtShadow(p, lp, slot);
-        diffuse += col * ndl * vis;
-        traced += col * ndl;
+        vec3 vis = rtShadow(p, lp, sourceRadius(lightKind(bestPk[k])), slot);
+        part[k] = col * ndl;
+        seen[k] = vis;
+        over[k] = bestW[k] - bestW[RT_LIGHT_COUNT] + 0.001 * bestW[k];
+        seenSum += over[k] * vis;
+        overSum += over[k];
         shown += col * vis;
         used++;
         float sh = max(dot(r, normalize(lp - p)), 0.0);
         spec += col * vis * pow(sh, 120.0);
     }
 
-    // nur wenn die Liste voll ist (Lavasee): der Rest so sichtbar wie der Kopf
-    if (used == RT_LIGHTS_TRACED) {
-        float seen = dot(diffuse, vec3(1.0)) / max(dot(traced, vec3(1.0)), 0.001);
-        diffuse += max(all_ - traced, vec3(0.0)) * seen;
-    }
+    // die uebrigen Lampen sind so sichtbar wie die verfolgten im Mittel. Eine
+    // Lampe, die gerade erst in die Auswahl kommt, zaehlt noch wie der Rest:
+    // sonst zeichnet der Wechsel Kanten auf den Boden
+    vec3 mean = overSum > 0.0 ? seenSum / overSum : vec3(0.0);
+    vec3 diffuse = all_ * mean;
+    for (int k = 0; k < used; k++)
+        diffuse += part[k] * (seen[k] - mean) * clamp(over[k] / (0.25 * bestW[k]), 0.0, 1.0);
+    diffuse = max(diffuse, vec3(0.0));
 
     // indirektes Licht: folgt dem Vanilla-Blocklicht, das selbst um Waende
     // herum abnimmt - Schatten werden dunkel, aber nicht schwarz. Die Farbe
@@ -271,7 +337,11 @@ vec3 rtLighting(vec3 p, vec3 n, vec3 r, float blockL, int slot, out vec3 spec) {
     // Wand darf den Raum nicht faerben
     bounce = shown + bounce * 0.02;
     vec3 hue = bounce / max(max(bounce.r, max(bounce.g, bounce.b)), 0.001);
+#ifdef RT_GI
+    diffuse += hue * (0.45 * pow(blockL, 1.4)); // den Rest liefert gi.glsl
+#else
     diffuse += hue * (0.60 * pow(blockL, 1.4));
+#endif
 
     // zum Rand der Karte hin weich auf das Ersatzlicht ueberblenden
     vec3 edge = min(p, dim - p);

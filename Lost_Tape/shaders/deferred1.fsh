@@ -1,96 +1,63 @@
-#version 120
+#version 430 compatibility
 
-// LOST TAPE - deferred1: das Raytracing-Licht glaetten und auf die Szene
-// legen. Ein 4x4-Feld enthaelt genau einmal jedes Strahlenmuster; gemittelt
-// wird nur ueber Pixel derselben Flaeche, Kanten bleiben scharf.
+// LOST TAPE - deferred1: Lampenlicht mit Schatten, in halber Aufloesung
+// (scale.deferred1 in shaders.properties, ein Viertel der Strahlen).
+// deferred3 glaettet es und legt es auf die Szene, die Texturen bleiben dabei
+// in voller Aufloesung
 
 #include "/lib/rt_config.glsl"
 
-uniform sampler2D colortex0;
+uniform sampler2D colortex1;
+uniform sampler2D colortex5; // a: wie stark hier Lampenlicht ankommt (aus deferred)
+uniform sampler2D colortex4;
+uniform sampler2D colortex7;
 
 #ifdef RT_ACTIVE
-uniform sampler2D colortex3;
-uniform sampler2D colortex4;
-uniform sampler2D colortex5;
-uniform sampler2D colortex6;
-uniform sampler2D colortex8;
-uniform sampler2D colortex7;
-uniform mat4 gbufferProjectionInverse;
-uniform mat4 gbufferModelView;
 uniform float viewWidth;
 uniform float viewHeight;
+uniform mat4 gbufferModelViewInverse;
+uniform vec3 cameraPosition;
+uniform float frameTimeCounter;
+uniform float sunAngle;
+
+#include "/lib/rt_common.glsl"
+#include "/lib/rt_trace.glsl"
+float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
+float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 #endif
 
 varying vec2 texcoord;
 
-#ifdef RT_ACTIVE
-vec3 viewPosAt(vec2 uv) {
-    vec4 v = gbufferProjectionInverse * vec4(uv * 2.0 - 1.0, texture2D(colortex7, uv).x * 2.0 - 1.0, 1.0);
-    return v.xyz / v.w;
-}
-#endif
-
 void main() {
-    vec4 color = texture2D(colortex0, texcoord);
-
+    vec4 light = vec4(0.0);
+    vec4 spec = vec4(0.0);
 #ifdef RT_ACTIVE
-    vec4 albedo = texture2D(colortex3, texcoord);
-    vec4 center = texture2D(colortex5, texcoord);
-    float vivid = albedo.a;
-
-    if (center.a > 0.0) {
-        vec2 px = vec2(1.0 / viewWidth, 1.0 / viewHeight);
-        vec3 pos = viewPosAt(texcoord);
-        vec3 nWorld = texture2D(colortex4, texcoord).xyz * 2.0 - 1.0;
-        vec3 n = normalize(mat3(gbufferModelView) * nWorld);
-        float tolerance = 0.03 + length(pos) * 0.004;
-
-        vec3 light = vec3(0.0);
-        vec3 spec = vec3(0.0);
-        float total = 0.0;
-        for (int x = -2; x <= 1; x++)
-        for (int y = -2; y <= 1; y++) {
-            vec2 uv = texcoord + vec2(float(x), float(y)) * px;
-            vec4 l = texture2D(colortex5, uv);
-            if (l.a <= 0.0) continue;
-            if (dot(nWorld, texture2D(colortex4, uv).xyz * 2.0 - 1.0) < 0.9) continue;
-            if (abs(dot(viewPosAt(uv) - pos, n)) > tolerance) continue;
-            light += l.rgb;
-            spec += texture2D(colortex6, uv).rgb;
-            total += 1.0;
-        }
-        if (total < 0.5) {
-            light = center.rgb;
-            spec = texture2D(colortex6, texcoord).rgb;
-            total = 1.0;
-        }
-        light /= total;
-        spec /= total;
-
-        // weiches Limit: viele Fackeln brennen nicht aus
-        light = 1.5 * (1.0 - exp(-light / 1.5));
-        color.rgb += (albedo.rgb * light + spec) * center.a;
-        vivid = COLOR_VIVID * clamp(dot(light, vec3(0.333)) * 3.0, 0.0, 1.0) * min(center.a, 1.0);
+    // genau ein Pixel des vollen Bilds steht fuer das 2x2-Feld (deferred2
+    // prueft an derselben Stelle, ob die Flaeche passt)
+    vec2 uv = (floor(gl_FragCoord.xy) * 2.0 + 0.5) / vec2(viewWidth, viewHeight);
+    float depth = texture2D(colortex7, uv).x;
+    vec4 nm = texture2D(colortex4, uv);
+    // Welche Flaechen Licht bekommen, hat deferred schon entschieden. Nicht an
+    // colortex3 pruefen: dessen Alpha hat deferred inzwischen ueberschrieben,
+    // dann rechnete hier nirgends etwas und der Boden blieb schwarz
+    if (depth < 1.0 && texture2D(colortex5, uv).a > 0.0) {
+        vec3 player = texture2D(colortex7, uv).gba;
+        vec3 n = normalize(nm.xyz * 2.0 - 1.0);
+        vec2 lm = texture2D(colortex1, uv).xy;
+        float blockL = clamp((lm.x - 0.03125) / 0.9375, 0.0, 1.0);
+        vec3 viewDir = normalize(player - gbufferModelViewInverse[3].xyz);
+        vec3 p = player + fract(cameraPosition) + vec3(VOXEL_DIM / 2) + n * (0.02 + length(player) * 0.0004);
+        int slot = int(bayer4(gl_FragCoord.xy) * 16.0 + 0.5);
+        vec3 glint;
+        light = vec4(rtLighting(p, n, reflect(viewDir, n), blockL, slot, glint) * RT_STRENGTH, 1.0);
+#ifdef REFLECTIONS
+        // Glanzlichter auf glatten Bloecken
+        if (nm.a > 0.1) spec = vec4(glint * (nm.a > 0.3 ? 0.9 : 0.45) * REFLECTION_STRENGTH, 1.0);
+#endif
     }
-
-#ifdef RT_RAYS
-    // die Lichtstrahlen ueber 4x4 Pixel mitteln, erst dann sind sie ruhig
-    vec2 step_ = vec2(1.0 / viewWidth, 1.0 / viewHeight);
-    vec3 rays = vec3(0.0);
-    for (int x = -2; x <= 1; x++)
-    for (int y = -2; y <= 1; y++)
-        rays += texture2D(colortex8, texcoord + vec2(float(x), float(y)) * step_).rgb;
-    rays /= 16.0;
-    rays = 0.36 * (1.0 - exp(-rays / 0.36)); // weiche Obergrenze
-    color.rgb += rays * (1.0 - color.rgb * 0.6);
-    vivid = max(vivid, COLOR_VIVID * clamp(dot(rays, vec3(2.0)), 0.0, 1.0));
 #endif
 
-/* DRAWBUFFERS:03 */
-    gl_FragData[0] = color;
-    gl_FragData[1] = vec4(albedo.rgb, vivid);
-#else
-/* DRAWBUFFERS:0 */
-    gl_FragData[0] = color;
-#endif
+/* RENDERTARGETS: 11,12 */
+    gl_FragData[0] = light;
+    gl_FragData[1] = spec;
 }

@@ -31,9 +31,7 @@ uniform int entityId;
 layout(r32ui) uniform uimage3D voxelImg;
 layout(r32ui) uniform uimage3D shapeImg;
 layout(r32ui) uniform uimage3D lampImg;
-#ifdef REFLECTIONS
 layout(r32ui) uniform uimage3D faceImg;
-#endif
 
 #include "/lib/rt_voxel.glsl"
 
@@ -74,7 +72,6 @@ void storeLamp(ivec3 p) {
     imageAtomicMax(lampImg, p, (level << 24) | (c.r << 16) | (c.g << 8) | c.b);
 }
 
-#ifdef REFLECTIONS
 // mittlere Farbe und Kontrast einer Blockseite fuer die Spiegelungen
 void storeFace(ivec3 p, vec3 n) {
     vec3 sum = vec3(0.0);
@@ -111,7 +108,6 @@ void storeFace(ivec3 p, vec3 n) {
     imageAtomicMax(faceImg, p + ivec3(0, (slot + 3) * VOXEL_DIM.y, 0),
                    (uint(log2(edge) + 0.5) << 28) | ((at.y & 16383u) << 14) | (at.x & 16383u));
 }
-#endif
 
 // ein Abtastpunkt etwa alle 1,5 Pixel, mehr bringt bei 2-Pixel-Zellen nichts
 int sampleSteps(vec3 a, vec3 b, vec3 c) {
@@ -208,9 +204,14 @@ void voxelize() {
     ivec3 p = block + VOXEL_DIM / 2;
     if (any(lessThan(p, ivec3(0))) || any(greaterThanEqual(p, VOXEL_DIM))) return;
 
-#ifdef REFLECTIONS
-    if ((gl_PrimitiveIDIn & 1) == 0 && (id < 10200 || id > 10216)) storeFace(p, n);
+    // Spiegelungen und indirektes Licht brauchen jede Seite, die Schatten nur die
+    // des Laubs
+#if defined REFLECTIONS || defined RT_GI
+    bool keep = id < 10200 || id > 10216;
+#else
+    bool keep = porous;
 #endif
+    if ((gl_PrimitiveIDIn & 1) == 0 && keep) storeFace(p, n);
 
     // ---- Lichtquellen und Buntglas ----
     int type = 0;
